@@ -36,18 +36,20 @@ class UserController extends Controller
     public function store(Request $request)
     {
         $request->validate([
-            'name'     => 'required|string|max:255',
-            'email'    => 'required|email|unique:users,email',
-            'password' => 'required|string|min:8|confirmed',
-            'roles'    => 'array',
-            'clients'  => 'array',
-            'clients.*'=> 'exists:client,id',
+            'name'                 => 'required|string|max:255',
+            'email'                => 'required|email|unique:users,email',
+            'password'             => 'required|string|min:8|confirmed',
+            'is_supervisor_or_hod' => 'boolean',
+            'roles'                => 'array',
+            'clients'              => 'array',
+            'clients.*'            => 'exists:client,id',
         ]);
 
         $user = User::create([
-            'name'     => $request->name,
-            'email'    => $request->email,
-            'password' => Hash::make($request->password),
+            'name'                 => $request->name,
+            'email'                => $request->email,
+            'password'             => Hash::make($request->password),
+            'is_supervisor_or_hod' => $request->boolean('is_supervisor_or_hod'),
         ]);
 
         // Assign roles
@@ -97,18 +99,20 @@ class UserController extends Controller
     public function update(Request $request, User $user)
     {
         $request->validate([
-            'name'     => 'required|string|max:255',
-            'email'    => 'required|email|unique:users,email,' . $user->id,
-            'password' => 'nullable|string|min:8|confirmed',
-            'roles'    => 'array',
-            'clients'  => 'array',
-            'clients.*'=> 'exists:client,id',
+            'name'                 => 'required|string|max:255',
+            'email'                => 'required|email|unique:users,email,' . $user->id,
+            'password'             => 'nullable|string|min:8|confirmed',
+            'is_supervisor_or_hod' => 'boolean',
+            'roles'                => 'array',
+            'clients'              => 'array',
+            'clients.*'            => 'exists:client,id',
         ]);
 
         $user->update([
-            'name'  => $request->name,
-            'email' => $request->email,
-            'password' => $request->filled('password') ? Hash::make($request->password) : $user->password,
+            'name'                 => $request->name,
+            'email'                => $request->email,
+            'password'             => $request->filled('password') ? Hash::make($request->password) : $user->password,
+            'is_supervisor_or_hod' => $request->boolean('is_supervisor_or_hod'),
         ]);
 
         $user->syncRoles($request->roles ?? []);

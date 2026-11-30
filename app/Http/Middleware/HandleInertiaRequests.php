@@ -59,10 +59,11 @@ class HandleInertiaRequests extends Middleware
 
             'auth' => $user ? [
                 'user' => [
-                    'id'              => $user->id,
-                    'name'            => $user->name,
-                    'email'           => $user->email,
-                    'is_super_admin'  => (bool) (
+                    'id'                   => $user->id,
+                    'name'                 => $user->name,
+                    'email'                => $user->email,
+                    'is_supervisor_or_hod' => (bool) $user->is_supervisor_or_hod,
+                    'is_super_admin'       => (bool) (
                         $user->is_super_admin ||
                         (method_exists($user, 'hasRole') && ($user->hasRole('Super Admin') || $user->hasRole('super-admin'))) ||
                         in_array('Super Admin', (array)($user->getRoleNames() ? $user->getRoleNames()->toArray() : [])) ||
@@ -99,6 +100,14 @@ class HandleInertiaRequests extends Middleware
                         ) {
                             if (!in_array('manage payroll columns', $perms)) {
                                 $perms[] = 'manage payroll columns';
+                            }
+                        }
+
+                        if ($user->is_supervisor_or_hod) {
+                            foreach (['view kpi', 'draft kpi'] as $kpiPerm) {
+                                if (!in_array($kpiPerm, $perms)) {
+                                    $perms[] = $kpiPerm;
+                                }
                             }
                         }
                         return $perms;

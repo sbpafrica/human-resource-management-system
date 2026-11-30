@@ -19,6 +19,7 @@ interface User {
   id: number;
   name: string;
   email: string;
+  is_supervisor_or_hod?: boolean;
   roles: Role[];
   clients: Client[];
 }
@@ -53,6 +54,7 @@ export default function UsersIndex({ users }: Props) {
               <TableHead>Name</TableHead>
               <TableHead>Email</TableHead>
               <TableHead>Roles</TableHead>
+              <TableHead>Supervisor / HOD</TableHead>
               <TableHead>Clients</TableHead>
               <TableHead className="text-right">Actions</TableHead>
             </TableRow>
@@ -69,6 +71,13 @@ export default function UsersIndex({ users }: Props) {
                     </Badge>
                   ))}
                   {user.roles.length === 0 && <span className="text-gray-400 text-sm">No roles</span>}
+                </TableCell>
+                <TableCell>
+                  {user.is_supervisor_or_hod ? (
+                    <Badge variant="default" className="bg-emerald-600">Supervisor / HOD</Badge>
+                  ) : (
+                    <span className="text-gray-400 text-sm">—</span>
+                  )}
                 </TableCell>
                 <TableCell>
                   {user.clients.length > 0 ? (

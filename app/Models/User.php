@@ -17,6 +17,7 @@ use HasFactory, Notifiable, HasRoles, HasApiTokens;
         'email',
         'password',
         'is_super_admin',      // ← NEW: for bypassing all checks
+        'is_supervisor_or_hod',
     ];
 
     protected $hidden = [
@@ -27,9 +28,10 @@ use HasFactory, Notifiable, HasRoles, HasApiTokens;
     protected function casts(): array
     {
         return [
-            'email_verified_at' => 'datetime',
-            'password'          => 'hashed',
-            'is_super_admin'    => 'boolean',   // ← IMPORTANT
+            'email_verified_at'    => 'datetime',
+            'password'             => 'hashed',
+            'is_super_admin'       => 'boolean',   // ← IMPORTANT
+            'is_supervisor_or_hod' => 'boolean',
         ];
     }
 

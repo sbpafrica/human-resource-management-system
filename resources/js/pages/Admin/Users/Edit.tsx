@@ -4,6 +4,7 @@ import { Head, useForm } from '@inertiajs/react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Checkbox } from '@/components/ui/checkbox';
 import { MultiSelect } from '@/components/ui/multi-select';
 
 interface Role {
@@ -22,6 +23,7 @@ interface User {
   id: number;
   name: string;
   email: string;
+  is_supervisor_or_hod?: boolean;
   roles: Role[];
   clients: Client[];
 }
@@ -36,6 +38,7 @@ export default function UserEdit({ user, allRoles, allClients }: Props) {
   const { data, setData, put, processing } = useForm({
     name: user.name || '',
     email: user.email || '',
+    is_supervisor_or_hod: Boolean(user.is_supervisor_or_hod),
     roles: user.roles.map(r => r.name) as string[],
     clients: user.clients.map(c => c.id) as number[],
   });
@@ -91,6 +94,17 @@ export default function UserEdit({ user, allRoles, allClients }: Props) {
               onChange={(values) => setData('clients', values as number[])}  // ← Explicit cast
               placeholder="Select clients..."
             />
+          </div>
+
+          <div className="flex items-center space-x-2 pt-2">
+            <Checkbox
+              id="is_supervisor_or_hod"
+              checked={data.is_supervisor_or_hod}
+              onCheckedChange={(checked) => setData('is_supervisor_or_hod', Boolean(checked))}
+            />
+            <Label htmlFor="is_supervisor_or_hod" className="cursor-pointer font-normal">
+              Supervisor / HOD (can draft &amp; manage In-House KPIs)
+            </Label>
           </div>
 
           <div className="flex gap-4">

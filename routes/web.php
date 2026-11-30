@@ -269,6 +269,21 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     Route::get('/performance', [PerformanceTrackerController::class, 'index'])->name('performance.index');
 
+    // In-House KPI Panel
+    Route::prefix('inhouse-kpi')->name('inhouse-kpi.')->group(function () {
+        Route::get('/', [App\Http\Controllers\InhouseKpiController::class, 'index'])->name('index');
+        Route::post('/templates', [App\Http\Controllers\InhouseKpiController::class, 'storeTemplate'])->name('templates.store');
+        Route::put('/templates/{template}', [App\Http\Controllers\InhouseKpiController::class, 'updateTemplate'])->name('templates.update');
+        Route::delete('/templates/{template}', [App\Http\Controllers\InhouseKpiController::class, 'destroyTemplate'])->name('templates.destroy');
+        Route::post('/scorecards', [App\Http\Controllers\InhouseKpiController::class, 'storeScorecard'])->name('scorecards.store');
+        Route::put('/scorecards/{scorecard}', [App\Http\Controllers\InhouseKpiController::class, 'updateScorecard'])->name('scorecards.update');
+        Route::post('/scorecards/{scorecard}/status', [App\Http\Controllers\InhouseKpiController::class, 'updateStatus'])->name('scorecards.status');
+        Route::delete('/scorecards/{scorecard}', [App\Http\Controllers\InhouseKpiController::class, 'destroyScorecard'])->name('scorecards.destroy');
+        Route::get('/scorecards/{scorecard}/export', [App\Http\Controllers\InhouseKpiController::class, 'exportExcel'])->name('scorecards.export');
+        Route::get('/scorecards/{scorecard}/pdf', [App\Http\Controllers\InhouseKpiController::class, 'exportPdf'])->name('scorecards.pdf');
+        Route::post('/permissions', [App\Http\Controllers\InhouseKpiController::class, 'updatePermissions'])->name('permissions.update');
+    });
+
     Route::get('/menu', [MenuController::class, 'getMenu'])->name('menu');
 
     Route::prefix('admin')->name('admin.')->group(function () {

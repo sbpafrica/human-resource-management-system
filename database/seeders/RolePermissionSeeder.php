@@ -35,6 +35,10 @@ class RolePermissionSeeder extends Seeder
             'view hr audit',
             'view transsion bfa',
             'view bunge',
+            'view kpi',
+            'draft kpi',
+            'approve kpi',
+            'manage kpi permissions',
         ];
 
         foreach ($permissions as $perm) {

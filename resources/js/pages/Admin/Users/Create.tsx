@@ -3,6 +3,7 @@ import { Head, useForm } from '@inertiajs/react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Checkbox } from '@/components/ui/checkbox';
 import { MultiSelect } from '@/components/ui/multi-select';
 
 interface Role {
@@ -27,6 +28,7 @@ export default function UserCreate({ allRoles, allClients }: Props) {
     email: '',
     password: '',
     password_confirmation: '',
+    is_supervisor_or_hod: false,
     roles: [] as string[],
     clients: [] as number[],
   });
@@ -114,6 +116,17 @@ export default function UserCreate({ allRoles, allClients }: Props) {
               onChange={(values) => setData('clients', values as number[])}
               placeholder="Select clients..."
             />
+          </div>
+
+          <div className="flex items-center space-x-2 pt-2">
+            <Checkbox
+              id="is_supervisor_or_hod"
+              checked={data.is_supervisor_or_hod}
+              onCheckedChange={(checked) => setData('is_supervisor_or_hod', Boolean(checked))}
+            />
+            <Label htmlFor="is_supervisor_or_hod" className="cursor-pointer font-normal">
+              Supervisor / HOD (can draft &amp; manage In-House KPIs)
+            </Label>
           </div>
 
           <div className="flex gap-4">

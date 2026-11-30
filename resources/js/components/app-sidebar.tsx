@@ -182,6 +182,14 @@ export function AppSidebar() {
       });
     }
 
+    if (can('view kpi') || can('draft kpi') || can('approve kpi') || can('manage kpi permissions') || isHrManager || Boolean((user as any)?.is_supervisor_or_hod)) {
+      items.push({
+        title: 'In-House KPIs',
+        icon: ClipboardCheck,
+        href: '/inhouse-kpi',
+      });
+    }
+
     if (can('view leave')) {
       items.push({
         title: 'Leave System',
