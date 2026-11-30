@@ -119,30 +119,64 @@ class TransbfaPayController extends Controller
     }
 
     /**
+     * Resolve actual column names on a monthly transburkina table in case it was
+     * created by a different flow (e.g. MonthlySalary using staffida/name/netpay
+     * or standard schema using staff_id/employee_name/net_pay).
+     */
+    private function resolveTableColumns(string $tableName): array
+    {
+        $cols = array_flip(Schema::getColumnListing($tableName));
+
+        $pick = function (array $candidates) use ($cols): ?string {
+            foreach ($candidates as $c) {
+                if (isset($cols[$c])) {
+                    return $c;
+                }
+            }
+            return null;
+        };
+
+        return [
+            'staffid'     => $pick(['staffid', 'staffida', 'staff_id', 'employ', 'id']),
+            'fullname'    => $pick(['fullname', 'name', 'employee_name', 'full_name', 'empoyeename']),
+            'finalnetpay' => $pick(['finalnetpay', 'netpay', 'net_pay', 'nap', 'take_home_pay']),
+        ];
+    }
+
+    /**
      * FIX #10 — central whitelist used by both index() and export() so the two
      * never drift apart.
      */
-    private function resolveSortColumn(string $sort, string $tableAlias = 't', string $bankAlias = 'b'): ?string
+    private function resolveSortColumn(string $sort, array $colMap, string $tableAlias = 't', string $bankAlias = 'b'): ?string
     {
+        $staffCol = $colMap['staffid'] ?? 'staffid';
+        $nameCol  = $colMap['fullname'] ?? $staffCol;
+        $payCol   = $colMap['finalnetpay'] ?? $staffCol;
+
         return match ($sort) {
-            'staffid'     => "{$tableAlias}.staffid",
-            'fullname'    => "{$tableAlias}.fullname",
-            'finalnetpay' => "{$tableAlias}.finalnetpay",
+            'staffid'     => "{$tableAlias}.{$staffCol}",
+            'fullname'    => "{$tableAlias}.{$nameCol}",
+            'finalnetpay' => "{$tableAlias}.{$payCol}",
             'bankname'    => "{$bankAlias}.bankname",   // handled specially below
-            default       => "{$tableAlias}.fullname",
+            default       => "{$tableAlias}.{$nameCol}",
         };
     }
 
-    private function applySearch($query, string $search, string $tableAlias = 't', string $bankAlias = 'b'): void
+    private function applySearch($query, string $search, array $colMap, string $tableAlias = 't', string $bankAlias = 'b'): void
     {
         if ($search === '') {
             return;
         }
-        $query->where(function ($q) use ($search, $tableAlias, $bankAlias) {
-            $q->where("{$tableAlias}.staffid",   'like', "%{$search}%")
-              ->orWhere("{$tableAlias}.fullname", 'like', "%{$search}%")
-              ->orWhere("{$bankAlias}.bankname",  'like', "%{$search}%")
-              ->orWhere("{$bankAlias}.accountnum",'like', "%{$search}%");
+        $staffCol = $colMap['staffid'] ?? 'staffid';
+        $nameCol  = $colMap['fullname'];
+
+        $query->where(function ($q) use ($search, $tableAlias, $bankAlias, $staffCol, $nameCol) {
+            $q->where("{$tableAlias}.{$staffCol}", 'like', "%{$search}%");
+            if ($nameCol) {
+                $q->orWhere("{$tableAlias}.{$nameCol}", 'like', "%{$search}%");
+            }
+            $q->orWhere("{$bankAlias}.bankname", 'like', "%{$search}%")
+              ->orWhere("{$bankAlias}.accountnum", 'like', "%{$search}%");
         });
     }
 
@@ -150,20 +184,21 @@ class TransbfaPayController extends Controller
      * FIX #3 + #4 — NULL-safe sort direction for bankname, plus a stable
      * secondary sort on staffid so pagination doesn't shuffle rows.
      */
-    private function applySort($query, string $sort, string $order, string $tableAlias = 't', string $bankAlias = 'b'): void
+    private function applySort($query, string $sort, string $order, array $colMap, string $tableAlias = 't', string $bankAlias = 'b'): void
     {
         $direction = $order === 'desc' ? 'desc' : 'asc';
+        $staffCol  = $colMap['staffid'] ?? 'staffid';
 
         if ($sort === 'bankname') {
             // Non-null banks first, then null banks last, regardless of direction
             $query->orderByRaw("{$bankAlias}.bankname IS NULL, {$bankAlias}.bankname {$direction}");
         } else {
-            $column = $this->resolveSortColumn($sort, $tableAlias, $bankAlias);
+            $column = $this->resolveSortColumn($sort, $colMap, $tableAlias, $bankAlias);
             $query->orderBy($column, $direction);
         }
 
         // Stable tiebreaker
-        $query->orderBy("{$tableAlias}.staffid", 'asc');
+        $query->orderBy("{$tableAlias}.{$staffCol}", 'asc');
     }
 
     public function index(Request $request)
@@ -194,19 +229,42 @@ class TransbfaPayController extends Controller
             ]);
         }
 
+        $colMap   = $this->resolveTableColumns($tableName);
+        $staffCol = $colMap['staffid'];
+        $nameCol  = $colMap['fullname'];
+        $payCol   = $colMap['finalnetpay'];
+
+        if (!$staffCol) {
+            return Inertia::render('TranssionBfa/Pay/Index', [
+                'records'        => new \Illuminate\Pagination\LengthAwarePaginator([], 0, 15),
+                'selectedMonth'  => $month,
+                'formattedMonth' => $date->format('F Y'),
+                'totalRecords'   => 0,
+                'hasBank'        => 0,
+                'noBank'         => 0,
+                'searchCount'    => null,
+                'search'         => $search,
+                'sort'           => $sort,
+                'order'          => $order,
+                'flash'          => [
+                    'error' => "Table {$tableName} is missing a Staff ID column. Please upload data for {$date->format('F Y')}.",
+                ],
+            ]);
+        }
+
         $query = DB::table("{$tableName} as t")
-            ->leftJoin('bfabank as b', 't.staffid', '=', 'b.staffida')
-            ->select(
-                't.staffid',
-                't.fullname',
-                't.finalnetpay',
+            ->leftJoin('bfabank as b', "t.{$staffCol}", '=', 'b.staffida')
+            ->select([
+                "t.{$staffCol} as staffid",
+                $nameCol ? "t.{$nameCol} as fullname" : DB::raw("'' as fullname"),
+                $payCol  ? "t.{$payCol} as finalnetpay" : DB::raw("0 as finalnetpay"),
                 'b.bankname',
                 'b.accountnum',
-                'b.employname'
-            );
+                'b.employname',
+            ]);
 
-        $this->applySearch($query, $search);
-        $this->applySort($query, $sort, $order);
+        $this->applySearch($query, $search, $colMap);
+        $this->applySort($query, $sort, $order, $colMap);
 
         $records = $query->paginate(15)->appends([
             'month'  => $month,
@@ -220,9 +278,9 @@ class TransbfaPayController extends Controller
 
         // FIX #5 — COUNT(DISTINCT) so duplicate bfabank rows don't inflate the metric
         $hasBank = (int) DB::table("{$tableName} as t")
-            ->leftJoin('bfabank as b', 't.staffid', '=', 'b.staffida')
+            ->leftJoin('bfabank as b', "t.{$staffCol}", '=', 'b.staffida')
             ->whereNotNull('b.bankname')
-            ->selectRaw('COUNT(DISTINCT t.staffid) as c')
+            ->selectRaw("COUNT(DISTINCT t.{$staffCol}) as c")
             ->value('c');
 
         $noBank = max(0, $totalRecords - $hasBank);
@@ -463,6 +521,14 @@ class TransbfaPayController extends Controller
             }
             $validRecords = array_values($deduped);
 
+            // If an existing table was created by another process without `staffid`
+            // (e.g. MonthlySalary using `staffida`), rebuild it with the full
+            // Transsion BFA schema before truncating and inserting.
+            if (Schema::hasTable($tableName) && !Schema::hasColumn($tableName, 'staffid')) {
+                Schema::dropIfExists($tableName);
+                $this->createTableIfNotExists($tableName);
+            }
+
             // FIX #7 — atomic replace so a failure mid-insert doesn't wipe the month
             DB::transaction(function () use ($tableName, $validRecords) {
                 DB::table($tableName)->truncate();
@@ -557,12 +623,27 @@ class TransbfaPayController extends Controller
         }
 
         try {
-            $query = DB::table("{$tableName} as t")
-                ->leftJoin('bfabank as b', 't.staffid', '=', 'b.staffida')
-                ->select('t.staffid', 't.fullname', 'b.bankname', 'b.accountnum', 't.finalnetpay');
+            $colMap   = $this->resolveTableColumns($tableName);
+            $staffCol = $colMap['staffid'];
+            $nameCol  = $colMap['fullname'];
+            $payCol   = $colMap['finalnetpay'];
 
-            $this->applySearch($query, $search);
-            $this->applySort($query, $sort, $order);
+            if (!$staffCol) {
+                return response()->json(['error' => "Table {$tableName} is missing a Staff ID column."], 422);
+            }
+
+            $query = DB::table("{$tableName} as t")
+                ->leftJoin('bfabank as b', "t.{$staffCol}", '=', 'b.staffida')
+                ->select([
+                    "t.{$staffCol} as staffid",
+                    $nameCol ? "t.{$nameCol} as fullname" : DB::raw("'' as fullname"),
+                    'b.bankname',
+                    'b.accountnum',
+                    $payCol ? "t.{$payCol} as finalnetpay" : DB::raw("0 as finalnetpay"),
+                ]);
+
+            $this->applySearch($query, $search, $colMap);
+            $this->applySort($query, $sort, $order, $colMap);
 
             $records = $query->get();
 
@@ -657,7 +738,9 @@ class TransbfaPayController extends Controller
 
         try {
             if (Schema::hasTable($tableName)) {
-                $count = DB::table($tableName)->whereIn('staffid', $ids)->delete();
+                $colMap   = $this->resolveTableColumns($tableName);
+                $staffCol = $colMap['staffid'] ?? 'staffid';
+                $count = DB::table($tableName)->whereIn($staffCol, $ids)->delete();
                 Log::info("TransbfaPay: Deleted {$count} records from {$tableName}");
                 return redirect()->back()->with('success', "Successfully deleted {$count} record(s).");
             }
