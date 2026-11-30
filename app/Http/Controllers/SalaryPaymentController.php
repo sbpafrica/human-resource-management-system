@@ -527,7 +527,12 @@ MonthlySalary::forClient($client_dbname, $selectedMonth);
             }
 
             if (!empty($validRecords)) {
-                DB::table($tableName)->insert($validRecords);
+                $tableCols = Schema::getColumnListing($tableName);
+                $safeRecords = !empty($tableCols)
+                    ? array_map(fn($r) => array_intersect_key($r, array_flip($tableCols)), $validRecords)
+                    : $validRecords;
+
+                DB::table($tableName)->insert($safeRecords);
 
                 // Auto-sync baseline staff into master ssnit table if not already present
                 $clientLabel = $client->short_name ?? $client->client_name ?? $client_dbname;

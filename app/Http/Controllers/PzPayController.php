@@ -314,14 +314,6 @@ class PzPayController extends Controller
                     $data = array_merge($data, $customVals);
                 }
 
-                // 4. Standard PayrollColumn mapping
-                $allMapped = \App\Models\PayrollColumn::mapRowHeadersToDb($row, $headerRow, 'pz');
-                foreach ($allMapped as $dbCol => $val) {
-                    if ($dbCol !== 'staffid' && $dbCol !== 'name' && $val !== null && $val !== '') {
-                        $data[$dbCol] = $val;
-                    }
-                }
-
                 $staffid = isset($data['staffid']) ? trim((string)$data['staffid']) : null;
                 $name    = isset($data['name']) ? trim((string)$data['name']) : null;
 
@@ -410,14 +402,15 @@ class PzPayController extends Controller
             }
 
             if (!empty($validRecords)) {
-                $sanitizedRecords = array_map(function ($r) use ($department) {
+                $tableCols = Schema::getColumnListing($tableName);
+                $sanitizedRecords = array_map(function ($r) use ($department, $tableCols) {
                     if (empty($r['dept'])) {
                         $r['dept'] = self::DEPARTMENT_OPTIONS[$department] ?? 'MERCHANDISERS';
                     }
                     if (empty($r['department'])) {
                         $r['department'] = $department;
                     }
-                    return $r;
+                    return !empty($tableCols) ? array_intersect_key($r, array_flip($tableCols)) : $r;
                 }, $validRecords);
 
                 foreach (array_chunk($sanitizedRecords, 100) as $chunk) {

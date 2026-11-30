@@ -305,14 +305,6 @@ class SheferPayController extends Controller
                     $record = array_merge($record, $customVals);
                 }
 
-                // Dynamically map any standard columns that used changed header names or aliases
-                $allMapped = \App\Models\PayrollColumn::mapRowHeadersToDb($row, $headerRow, 'shefer');
-                foreach ($allMapped as $dbCol => $val) {
-                    if ($dbCol !== 'staff_id' && $dbCol !== 'name1' && $val !== null) {
-                        $record[$dbCol] = $val;
-                    }
-                }
-
                 if (empty($record['staff_id'])) {
                     $errors[] = "Row " . ($index + 2) . ": Staff ID is required.";
                     continue;
@@ -358,7 +350,13 @@ class SheferPayController extends Controller
             }
 
             DB::transaction(function () use ($tableName, $validRecords) {
-                foreach (array_chunk($validRecords, 200) as $chunk) {
+                // Defensive: filter records against actual table schema to prevent column mismatch errors
+                $tableCols = Schema::getColumnListing($tableName);
+                $sanitized = !empty($tableCols)
+                    ? array_map(fn($r) => array_intersect_key($r, array_flip($tableCols)), $validRecords)
+                    : $validRecords;
+
+                foreach (array_chunk($sanitized, 200) as $chunk) {
                     DB::table($tableName)->insert($chunk);
                 }
             });
