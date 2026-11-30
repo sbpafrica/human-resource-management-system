@@ -491,7 +491,9 @@ class BeninBungePayController extends Controller
             }
 
             if (!empty($validRecords)) {
-                foreach (array_chunk($validRecords, 500) as $chunk) {
+                $tableCols = \Illuminate\Support\Facades\Schema::getColumnListing($tableName);
+                $safeRecords = !empty($tableCols) ? array_map(fn($r) => array_intersect_key($r, array_flip($tableCols)), $validRecords) : $validRecords;
+                foreach (array_chunk($safeRecords, 500) as $chunk) {
                     DB::table($tableName)->insert($chunk);
                 }
                 Log::info("BeninBungePay upload: inserted " . count($validRecords) . " rows into {$tableName}");

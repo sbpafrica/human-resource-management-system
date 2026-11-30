@@ -339,7 +339,9 @@ class TranssionSalaryPaymentController extends Controller
             }
 
             if (!empty($validRecords)) {
-                DB::table($tableName)->insert($validRecords);
+                $tableCols = \Illuminate\Support\Facades\Schema::getColumnListing($tableName);
+                $safeRecords = !empty($tableCols) ? array_map(fn($r) => array_intersect_key($r, array_flip($tableCols)), $validRecords) : $validRecords;
+                DB::table($tableName)->insert($safeRecords);
             }
 
             return redirect()->back()->with('success', 'Transsion: Uploaded ' . count($validRecords) . ' records!');

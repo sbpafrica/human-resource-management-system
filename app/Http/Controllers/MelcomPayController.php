@@ -502,7 +502,9 @@ public function export(Request $request)
 
  if (!empty($validRecords)) {
     $chunkSize = 500; // Safe for the current payroll row size
-    $chunks = array_chunk($validRecords, $chunkSize);
+    $tableCols = \Illuminate\Support\Facades\Schema::getColumnListing($tableName);
+    $safeRecords = !empty($tableCols) ? array_map(fn($r) => array_intersect_key($r, array_flip($tableCols)), $validRecords) : $validRecords;
+    $chunks = array_chunk($safeRecords, $chunkSize);
 
     DB::transaction(function () use ($tableName, $chunks) {
         foreach ($chunks as $i => $chunk) {

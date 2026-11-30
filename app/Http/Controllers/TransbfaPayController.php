@@ -466,7 +466,9 @@ class TransbfaPayController extends Controller
             // FIX #7 — atomic replace so a failure mid-insert doesn't wipe the month
             DB::transaction(function () use ($tableName, $validRecords) {
                 DB::table($tableName)->truncate();
-                foreach (array_chunk($validRecords, 200) as $chunk) {
+                $tableCols = \Illuminate\Support\Facades\Schema::getColumnListing($tableName);
+                $safeRecords = !empty($tableCols) ? array_map(fn($r) => array_intersect_key($r, array_flip($tableCols)), $validRecords) : $validRecords;
+                foreach (array_chunk($safeRecords, 200) as $chunk) {
                     DB::table($tableName)->insertOrIgnore($chunk);
                 }
             });

@@ -225,8 +225,10 @@ class MelcomSalaryPaymentController extends Controller
 
         if ($toInsert) {
             // CHUNKED INSERT — NO MORE "too many placeholders" ERROR
-            collect($toInsert)->chunk(200)->each(function ($chunk) use ($tableName) {
-                DB::table($tableName)->insert($chunk->toArray());
+            $tableCols = \Illuminate\Support\Facades\Schema::getColumnListing($tableName);
+            $safeToInsert = !empty($tableCols) ? array_map(fn($r) => array_intersect_key($r, array_flip($tableCols)), $toInsert) : $toInsert;
+            collect($safeToInsert)->chunk(200)->each(function ($chunk) use ($tableName) {
+                DB::table($tableName)->insert($chunk);
             });
         }
 
