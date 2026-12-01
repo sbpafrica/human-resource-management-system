@@ -1414,6 +1414,13 @@ class PayslipController extends Controller
         $payslip->ottax  = $payslip->overtimetax;
         $payslip->ot_tax = $payslip->overtimetax;
 
+        $payslip->advance = (float) (
+            $getP('advance')
+            ?? $getP('salary_advance')
+            ?? $getP('salaryadvance')
+            ?? 0
+        );
+
         $totalDeductionsVal = $payslip->totaldeductions
             ?? $getP('total_deductions')
             ?? $getP('totaldeductions')
@@ -1435,6 +1442,7 @@ class PayslipController extends Controller
                 + (float)($payslip->employeepf ?? 0)
                 + (float)($payslip->otherdeduction ?? 0)
                 + (float)($payslip->overtimetax ?? 0)
+                + (float)($payslip->advance ?? 0)
                 + (float)($getP('loan') ?? 0)
                 + (float)($getP('leavededuction') ?? 0)
                 + (float)($getP('annaultax') ?? 0)
@@ -1617,6 +1625,9 @@ class PayslipController extends Controller
 
         $isTwelliumKumasi = ($clientDb === 'twellium' || str_contains($clientSlug, 'twellium-industrial-company-ghana') || str_contains($clientSlug, 'twellium'));
         $isShefer = ($clientDb === 'shefer' || str_contains($clientSlug, 'shefer') || str_contains($clientSlug, 'sheferplastics'));
+        $payslip->client_dbname = $clientDb;
+        $payslip->client_slug   = $clientSlug;
+        $payslip->is_century    = ($clientDb === 'centurypay' || str_contains($clientDb, 'century') || str_contains($clientSlug, 'century'));
 
         if ($totalCash !== null && is_numeric($totalCash)) {
             $payslip->total_cash_emolument = round((float)$totalCash, 2);

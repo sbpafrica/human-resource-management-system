@@ -280,6 +280,44 @@
                         @endforeach
                     @endif
 
+                    @php
+                        $isCenturyBulk = (bool) data_get($payslip, 'is_century', false);
+                        if (!$isCenturyBulk && isset($client)) {
+                            $cDb = strtolower((string)($client->client_dbname ?? ''));
+                            $cSlug = strtolower((string)($client->slug ?? ''));
+                            $isCenturyBulk = ($cDb === 'centurypay' || str_contains($cDb, 'century') || str_contains($cSlug, 'century'));
+                        }
+                        $backpaidKeys = ['backpaid', 'back_paid', 'backpay', 'back_pay'];
+                        $backpaidCustomEarning = isset($customColumns)
+                            ? $customColumns->where('payslip_section', 'earnings')->first(fn($cc) => in_array(strtolower($cc->column_name), $backpaidKeys, true))
+                            : null;
+                        $backpaidCustomDeduction = isset($customColumns)
+                            ? $customColumns->where('payslip_section', 'deductions')->first(fn($cc) => in_array(strtolower($cc->column_name), $backpaidKeys, true))
+                            : null;
+                        $backpaidVal = 0.0;
+                        $backpaidLabel = $backpaidCustomEarning->display_label ?? $backpaidCustomDeduction->display_label ?? 'Backpaid';
+                        if ($backpaidCustomEarning) {
+                            $backpaidVal = (float) data_get($payslip, $backpaidCustomEarning->column_name, 0);
+                        } else {
+                            foreach ($backpaidKeys as $bk) {
+                                $v = data_get($payslip, $bk);
+                                if ($v !== null && (float)$v != 0) {
+                                    $backpaidVal = (float)$v;
+                                    break;
+                                }
+                            }
+                        }
+                    @endphp
+
+                    @if($isCenturyBulk && !$backpaidCustomEarning && $backpaidVal != 0)
+                    <tr>
+                        <td colspan="2">{{ $backpaidLabel }}</td>
+                        <td></td>
+                        <td style="text-align:center;">{{ number_format($backpaidVal, 2) }}</td>
+                        <td></td>
+                    </tr>
+                    @endif
+
                     <!-- Gross Salary -->
                     <tr>
                         <td colspan="2" class="bold2">{{ $columnLabels['gross'] ?? 'Gross Salary' }}</td>
@@ -436,6 +474,15 @@
                             </tr>
                             @endif
                         @endforeach
+                    @endif
+
+                    @if($isCenturyBulk && !$backpaidCustomDeduction && $backpaidVal != 0)
+                    <tr>
+                        <td colspan="2">{{ $backpaidLabel }}</td>
+                        <td></td>
+                        <td></td>
+                        <td style="text-align:center;">{{ number_format($backpaidVal, 2) }}</td>
+                    </tr>
                     @endif
 
                     <!-- Total Row -->
