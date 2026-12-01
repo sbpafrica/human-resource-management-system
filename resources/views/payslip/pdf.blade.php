@@ -215,15 +215,19 @@
 
         @php
             $isCenturyPayslip = (bool) data_get($payslip, 'is_century', false);
-            $backpaidKeys = ['backpaid', 'back_paid', 'backpay', 'back_pay'];
+            $backpaidKeys = ['backpay_paid', 'backpaypaid', 'backpaid', 'back_paid', 'backpay', 'back_pay'];
             $isBackpaidCol = function ($cc) use ($backpaidKeys): bool {
                 $col = strtolower((string) ($cc->column_name ?? ''));
                 $lbl = strtolower((string) ($cc->display_label ?? ''));
+                if (str_contains($col, 'basic') || str_contains($lbl, 'basic')) {
+                    return false;
+                }
                 return in_array($col, $backpaidKeys, true)
+                    || str_contains($lbl, 'backpay paid')
                     || str_contains($lbl, 'backpaid')
                     || str_contains($lbl, 'back paid')
-                    || str_contains($lbl, 'backpay')
-                    || str_contains($lbl, 'back pay');
+                    || $lbl === 'backpay'
+                    || $lbl === 'back pay';
             };
             $backpaidCustomEarning = isset($customColumns)
                 ? $customColumns->where('payslip_section', 'earnings')->first($isBackpaidCol)
@@ -232,7 +236,7 @@
                 ? $customColumns->where('payslip_section', 'deductions')->first($isBackpaidCol)
                 : null;
             $backpaidVal = 0.0;
-            $backpaidLabel = $backpaidCustomEarning->display_label ?? $backpaidCustomDeduction->display_label ?? 'Backpaid';
+            $backpaidLabel = $backpaidCustomDeduction->display_label ?? $backpaidCustomEarning->display_label ?? 'BACKPAY PAID';
             if ($backpaidCustomEarning) {
                 $backpaidVal = (float) data_get($payslip, $backpaidCustomEarning->column_name, 0);
             } else {
