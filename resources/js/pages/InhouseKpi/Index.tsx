@@ -157,6 +157,20 @@ function getRatingForScore(score: number): string {
   return 'Unsatisfactory';
 }
 
+function computeReviewPeriod(ym: string): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(ym);
+  if (!match) return '';
+  const year = Number(match[1]);
+  const monthIdx = Number(match[2]) - 1;
+  const currDate = new Date(year, monthIdx, 24);
+  const prevDate = new Date(year, monthIdx - 1, 23);
+  const months = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+  ];
+  return `23 ${months[prevDate.getMonth()]} ${prevDate.getFullYear()} - 24 ${months[currDate.getMonth()]} ${currDate.getFullYear()}`;
+}
+
 function ratingBadgeClass(rating: string): string {
   switch (rating) {
     case 'Excellent':
@@ -290,8 +304,9 @@ export default function InhouseKpiIndex({
     setScJobTitle('');
     setScDepartment('');
     setScSupervisor('');
-    setScMonth(new Date().toISOString().slice(0, 7));
-    setScDateRange('');
+    const currentYm = new Date().toISOString().slice(0, 7);
+    setScMonth(currentYm);
+    setScDateRange(computeReviewPeriod(currentYm));
     setScStatus('draft');
     setScItems([{ kpi: '', weight: 0.2, target: 1, target_type: 'percent', actual: null, comments: '' }]);
     setScHasComm(false);
@@ -890,11 +905,23 @@ export default function InhouseKpiIndex({
               </div>
               <div>
                 <Label className="text-xs">Review Month *</Label>
-                <Input type="month" value={scMonth} onChange={(e) => setScMonth(e.target.value)} required className="mt-1 h-9" />
+                <Input
+                  type="month"
+                  value={scMonth}
+                  onChange={(e) => {
+                    const nextYm = e.target.value;
+                    setScMonth(nextYm);
+                    if (!editingScorecardId) {
+                      setScDateRange(computeReviewPeriod(nextYm));
+                    }
+                  }}
+                  required
+                  className="mt-1 h-9"
+                />
               </div>
               <div>
                 <Label className="text-xs">Review Date Range</Label>
-                <Input value={scDateRange} onChange={(e) => setScDateRange(e.target.value)} placeholder="e.g. October 24 to November 23" className="mt-1 h-9" />
+                <Input value={scDateRange} onChange={(e) => setScDateRange(e.target.value)} placeholder="e.g. 23 October 2026 - 24 November 2026" className="mt-1 h-9" />
               </div>
               <div>
                 <Label className="text-xs">Status</Label>

@@ -219,11 +219,16 @@
     $totalPct   = round($scorecard->total_score * 100, 1);
     $weightPct  = round($scorecard->total_weight * 100, 1);
 
-    // Month label
+    // Month label & default 23rd-to-24th review period
     try {
-        $monthLabel = \Carbon\Carbon::createFromFormat('Y-m', $scorecard->review_month)->format('F Y');
+        $periodCarbon = \Carbon\Carbon::createFromFormat('Y-m', $scorecard->review_month)->startOfMonth();
+        $monthLabel = $periodCarbon->format('F Y');
+        $defaultReviewPeriod = $periodCarbon->copy()->subMonthNoOverflow()->day(23)->format('j F Y')
+            . ' - '
+            . $periodCarbon->copy()->day(24)->format('j F Y');
     } catch (\Exception $e) {
         $monthLabel = $scorecard->review_month;
+        $defaultReviewPeriod = $scorecard->review_month;
     }
 
     $generatedAt = now()->format('d M Y, h:i A');
@@ -272,7 +277,7 @@
         <td class="info-label">Supervisor</td>
         <td class="info-value">{{ $scorecard->supervisor ?: '—' }}</td>
         <td class="info-label">Review Period</td>
-        <td class="info-value">{{ $scorecard->review_date_range ?: $monthLabel }}</td>
+        <td class="info-value">{{ $scorecard->review_date_range ?: $defaultReviewPeriod }}</td>
     </tr>
     <tr>
         <td class="info-label">Status</td>
