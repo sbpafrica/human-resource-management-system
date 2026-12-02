@@ -1,4 +1,8 @@
+<<<<<<<< HEAD:public/build/assets/EditStaffIdModal-DyX5HhYL.js
 import{r as s,j as e}from"./app-D0Euh_ya.js";import{D as se,b as ae,c as re,d as ne,f as le,e as ie}from"./dialog-XjvnuduO.js";import{a as ce,B as o}from"./createLucideIcon-BimI8Ib3.js";import{I as N}from"./input-C2wHnIqn.js";import{L as y}from"./label-LiDtE6HO.js";import{B as U}from"./badge-SWg4YgLE.js";import{C as Y}from"./checkbox-Bt6575Vi.js";import{T as Z}from"./trash-2-BTzu8iex.js";import{L as v}from"./loader-circle-XIyKvR8w.js";import{S as ee,C as oe}from"./search-B97s1SxA.js";import{a as de}from"./clock-CJjttwlA.js";import{U as te}from"./users-B2ZHvFJv.js";import{S as he}from"./app-layout-BtyGsNSL.js";import{L as pe}from"./layers-DKHgQIA8.js";import{R as ue}from"./refresh-cw-Dne9dcYZ.js";/**
+========
+import{r as s,j as e}from"./app-BlyMwnYw.js";import{D as se,b as ae,c as re,d as ne,f as le,e as ie}from"./dialog-C4p2c2ak.js";import{a as ce,B as o}from"./createLucideIcon-BVAW0Rz8.js";import{I as N}from"./input-jAKZq0q6.js";import{L as y}from"./label-b9LiVyXw.js";import{B as U}from"./badge-C14YeQKe.js";import{C as Y}from"./checkbox-C7hGW5-D.js";import{T as Z}from"./trash-2-xNI2jQKz.js";import{L as v}from"./loader-circle-BjaQt3No.js";import{S as ee,C as oe}from"./search-uI7abACT.js";import{a as de}from"./clock-Dcqp1TOR.js";import{U as te}from"./users-Bko0cvvP.js";import{S as he}from"./app-layout-BUtw2NsZ.js";import{L as pe}from"./layers-Cm8ZiXMc.js";import{R as ue}from"./refresh-cw-ClxPj4pE.js";/**
+>>>>>>>> 25b86866c8f8d371202e1acbc86bb9d5c9ca5f0a:public/build/assets/EditStaffIdModal-CvZCCS3v.js
  * @license lucide-react v0.475.0 - ISC
  *
  * This source code is licensed under the ISC license.
