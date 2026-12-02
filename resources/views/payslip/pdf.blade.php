@@ -213,6 +213,52 @@
             @endforeach
         @endif
 
+        @php
+            $isCenturyPayslip = (bool) data_get($payslip, 'is_century', false);
+            $backpaidKeys = ['backpay_paid', 'backpaypaid', 'backpaid', 'back_paid', 'backpay', 'back_pay'];
+            $isBackpaidCol = function ($cc) use ($backpaidKeys): bool {
+                $col = strtolower((string) ($cc->column_name ?? ''));
+                $lbl = strtolower((string) ($cc->display_label ?? ''));
+                if (str_contains($col, 'basic') || str_contains($lbl, 'basic')) {
+                    return false;
+                }
+                return in_array($col, $backpaidKeys, true)
+                    || str_contains($lbl, 'backpay paid')
+                    || str_contains($lbl, 'backpaid')
+                    || str_contains($lbl, 'back paid')
+                    || $lbl === 'backpay'
+                    || $lbl === 'back pay';
+            };
+            $backpaidCustomEarning = isset($customColumns)
+                ? $customColumns->where('payslip_section', 'earnings')->first($isBackpaidCol)
+                : null;
+            $backpaidCustomDeduction = isset($customColumns)
+                ? $customColumns->where('payslip_section', 'deductions')->first($isBackpaidCol)
+                : null;
+            $backpaidVal = 0.0;
+            $backpaidLabel = $backpaidCustomDeduction->display_label ?? $backpaidCustomEarning->display_label ?? 'BACKPAY PAID';
+            if ($backpaidCustomEarning) {
+                $backpaidVal = (float) data_get($payslip, $backpaidCustomEarning->column_name, 0);
+            } else {
+                foreach ($backpaidKeys as $bk) {
+                    $v = data_get($payslip, $bk);
+                    if ($v !== null && (float)$v != 0) {
+                        $backpaidVal = (float)$v;
+                        break;
+                    }
+                }
+            }
+        @endphp
+
+        @if($isCenturyPayslip && !$backpaidCustomEarning && $backpaidVal != 0)
+        <tr>
+            <td colspan="2">{{ $backpaidLabel }}</td>
+            <td></td>
+            <td style="text-align: center;">{{ number_format($backpaidVal, 2) }}</td>
+            <td></td>
+        </tr>
+        @endif
+
         <tr>
             <td colspan="2" style="font-weight: bold;">Gross Salary</td>
             <td></td>
@@ -302,6 +348,22 @@
             <td style="text-align: center;">{{ number_format((float)data_get($payslip, 'annaultax', 0), 2) }}</td>
         </tr>
         @endif
+        @if((float)data_get($payslip, 'overtimetax', data_get($payslip, 'ottax', data_get($payslip, 'ot_tax', data_get($payslip, 'overtime_tax', 0)))) > 0)
+        <tr>
+            <td colspan="2">Overtime Tax</td>
+            <td></td>
+            <td></td>
+            <td style="text-align: center;">{{ number_format((float)data_get($payslip, 'overtimetax', data_get($payslip, 'ottax', data_get($payslip, 'ot_tax', data_get($payslip, 'overtime_tax', 0)))), 2) }}</td>
+        </tr>
+        @endif
+        @if((float)data_get($payslip, 'advance', 0) > 0)
+        <tr>
+            <td colspan="2">Salary Advance</td>
+            <td></td>
+            <td></td>
+            <td style="text-align: center;">{{ number_format((float)data_get($payslip, 'advance', 0), 2) }}</td>
+        </tr>
+        @endif
 
         <!-- Dynamic Custom Deductions -->
         @if(isset($customColumns))
@@ -314,6 +376,15 @@
                     <td style="text-align: center;">{{ is_numeric($val) ? number_format((float)$val, 2) : ($val ?? '0.00') }}</td>
                 </tr>
             @endforeach
+        @endif
+
+        @if($isCenturyPayslip && !$backpaidCustomDeduction && ($backpaidVal != 0 || $backpaidCustomEarning))
+        <tr>
+            <td colspan="2">{{ $backpaidLabel }}</td>
+            <td></td>
+            <td></td>
+            <td style="text-align: center;">{{ number_format($backpaidVal, 2) }}</td>
+        </tr>
         @endif
         <tr>
             <td colspan="3" class="total">Total</td>
@@ -337,6 +408,8 @@
                                 (float)data_get($payslip, 'employeepf', data_get($payslip, 'provident_fund', 0)) +
                                 (float)data_get($payslip, 'leavededuction', 0) +
                                 (float)data_get($payslip, 'otherdeduction', 0) +
+                                (float)data_get($payslip, 'overtimetax', data_get($payslip, 'ottax', data_get($payslip, 'ot_tax', data_get($payslip, 'overtime_tax', 0)))) +
+                                (float)data_get($payslip, 'advance', 0) +
                                 (float)data_get($payslip, 'loan', 0) +
                                 (float)data_get($payslip, 'annaultax', 0)
                             ),

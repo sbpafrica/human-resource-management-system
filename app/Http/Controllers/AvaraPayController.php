@@ -29,10 +29,18 @@ class AvaraPayController extends Controller
     private function toDecimal(mixed $value): ?float
     {
         if ($value === null || $value === '') return null;
-        // Remove currency symbols, spaces, commas
-        $cleaned = preg_replace('/[^\d.\-]/', '', str_replace(',', '', (string)$value));
+        if (is_int($value) || is_float($value)) {
+            return round((float)$value, 2);
+        }
+        $str = trim((string)$value);
+        if ($str === '' || $str === '-') return null;
+        $isNegative = str_starts_with($str, '(') && str_ends_with($str, ')');
+        // Remove currency symbols, spaces, commas, parentheses
+        $cleaned = preg_replace('/[^\d.\-]/', '', str_replace(',', '', $str));
         if (!is_numeric($cleaned)) return null;
-        return round((float)$cleaned, 2);
+        $num = (float)$cleaned;
+        if ($isNegative && $num > 0) $num = -$num;
+        return round($num, 2);
     }
 
     /**
@@ -135,7 +143,8 @@ class AvaraPayController extends Controller
             Avarapay::createTableIfNotExists($tableName);
 
             $spreadsheet = IOFactory::load($request->file('file')->getRealPath());
-            $rows        = $spreadsheet->getActiveSheet()->toArray();
+            // Use formatData = false so calculated formula values come back as exact raw numbers
+            $rows        = $spreadsheet->getActiveSheet()->toArray(null, true, false, false);
             
             if (empty($rows)) {
                 return redirect()->route('avarapay.index', ['month' => $selectedMonth])
@@ -153,8 +162,6 @@ class AvaraPayController extends Controller
                     $headerMap[$cleanHeader] = $colIdx;
                 }
             }
-            $headerIndexMap = PayrollColumn::buildHeaderIndexMap($rawHeaders);
-            $customCols = PayrollColumn::getColumnsForClient('avara');
 
             $existingIds  = DB::table($tableName)->pluck('STAFFID')->toArray();
             $errors       = [];
@@ -178,10 +185,7 @@ class AvaraPayController extends Controller
                     foreach ($aliases as $alias) {
                         $cleanAlias = strtoupper(trim(preg_replace('/[^A-Za-z0-9]/', '', $alias)));
                         if (isset($headerMap[$cleanAlias])) {
-                            $val = $row[$headerMap[$cleanAlias]] ?? null;
-                            if ($val !== null && trim((string)$val) !== '') {
-                                return $val;
-                            }
+                            return $row[$headerMap[$cleanAlias]] ?? null;
                         }
                     }
                     return $row[$defaultIdx] ?? null;
@@ -216,7 +220,11 @@ class AvaraPayController extends Controller
                     }
                 }
 
-                $rawTakeHome = $getCell(['TAKE_HOME_PAY_GHC', 'TAKE_HOME_PAY', 'NET_PAY_GHC', 'NET_PAY', 'TAKE_HOME', 'NET_SALARY'], 37);
+                $rawTakeHome = $getCell([
+                    'TAKE_HOME_PAY_GHC', 'TAKE_HOME_PAY', 'TAKE_HOME_GHC', 'TAKE_HOME',
+                    'NET_PAY_GHC', 'NET_PAY', 'NETPAY', 'NET_SALARY_GHC', 'NET_SALARY',
+                    'FINAL_NET_PAY', 'FINAL_NET_SALARY', 'BANK_TRANSFER', 'PAYABLE',
+                ], 37);
                 $takeHomePay = $this->toDecimal($rawTakeHome);
 
                 $basicSalary       = $this->toDecimal($getCell(['BASIC_SALARY_GHC', 'BASIC_SALARY', 'BASE_SALARY', 'BASIC'], 5));
@@ -226,10 +234,17 @@ class AvaraPayController extends Controller
                 if ($takeHomePay === null) {
                     $grossSalary = $this->toDecimal($getCell(['GROSS_SALARY_GHC', 'GROSS_SALARY', 'GROSS_PAY', 'GROSS'], 23));
                     if ($grossSalary !== null && $grossSalary > 0) {
-                        $ssnitEe  = $this->toDecimal($getCell(['SSNIT_EE_0_5_PERCENT', 'SSNIT_EE_5_5_PERCENT', 'SSNIT_EE_5_5', 'SSNIT_EE'], 30)) ?? 0;
-                        $paye     = $this->toDecimal($getCell(['PAYE_GHC', 'PAYE', 'TAX'], 33)) ?? 0;
-                        $petra    = $this->toDecimal($getCell(['PETRA_5_PERCENT', 'PETRA_5', 'PETRA'], 31)) ?? 0;
-                        $takeHomePay = max(0, $grossSalary - $ssnitEe - $paye - $petra);
+                        $totalDed = $this->toDecimal($getCell(['TOTAL_DEDUCTIONS_GHC', 'TOTAL_DEDUCTIONS', 'TOTAL_DEDUCTION'], 36));
+                        if ($totalDed !== null && $totalDed > 0) {
+                            $takeHomePay = round(max(0, $grossSalary - $totalDed), 2);
+                        } else {
+                            $ssnitEe     = $this->toDecimal($getCell(['SSNIT_EE_0_5_PERCENT', 'SSNIT_EE_5_5_PERCENT', 'SSNIT_EE_5_5', 'SSNIT_EE'], 30)) ?? 0;
+                            $paye        = $this->toDecimal($getCell(['PAYE_GHC', 'PAYE', 'TAX'], 33)) ?? 0;
+                            $petra       = $this->toDecimal($getCell(['PETRA_5_PERCENT', 'PETRA_5', 'PETRA'], 31)) ?? 0;
+                            $overtimeTax = $this->toDecimal($getCell(['OVERTIME_TAX_GHC', 'OVERTIME_TAX'], 34)) ?? 0;
+                            $otherDed    = $this->toDecimal($getCell(['DEDUCTIONS_SURCHARGE_STUDENT_LOAN_GHC', 'STUDENT_LOAN', 'SURCHARGE', 'OTHER_DEDUCTIONS'], 35)) ?? 0;
+                            $takeHomePay = round(max(0, $grossSalary - $ssnitEe - $paye - $petra - $overtimeTax - $otherDed), 2);
+                        }
                     }
                 }
 
@@ -243,32 +258,32 @@ class AvaraPayController extends Controller
                     'NAME'                                  => $name,
                     'POSITION'                              => trim((string)$getCell(['POSITION', 'TITLE', 'JOB_TITLE', 'DESIGNATION'], 2)) ?: null,
                     'JOIN_DATE'                             => $joinDate,
-                    'SHOP'                                  => trim((string)$getCell(['SHOP', 'DEPARTMENT', 'BRANCH', 'LOCATION', 'WORKAREA'], 4)) ?: null,
+                    'SHOP'                                  => trim((string)$getCell(['SHOP', 'SHOP_LOCATION', 'DEPARTMENT', 'BRANCH', 'LOCATION', 'WORKAREA'], 4)) ?: null,
 
                     'BASIC_SALARY_GHC'                      => $basicSalary,
                     'LEGAL_WORK_DAYS'                       => $this->toInt($getCell(['LEGAL_WORK_DAYS', 'EXPECTED_DAYS', 'TOTAL_DAYS'], 6)),
                     'NUMBER_OF_DAYS_WORKED'                 => $this->toInt($getCell(['NUMBER_OF_DAYS_WORKED', 'DAYS_WORKED', 'ACTUAL_DAYS', 'WORK_DAYS'], 7)),
                     'LEAVE_DAYS'                            => $this->toInt($getCell(['LEAVE_DAYS', 'LEAVE'], 8)),
                     'ABSENT_DAYS'                           => $this->toInt($getCell(['ABSENT_DAYS', 'ABSENT'], 9)),
-                    'ABSENT_DAYS_DEDUCTIONS_GHC'            => $this->toDecimal($getCell(['ABSENT_DAYS_DEDUCTIONS_GHC', 'ABSENT_DEDUCTION', 'ABSENT_DEDUCTIONS'], 10)),
+                    'ABSENT_DAYS_DEDUCTIONS_GHC'            => $this->toDecimal($getCell(['ABSENT_DAYS_DEDUCTIONS_GHC', 'ABSENT_DAYS_DEDUCTIONS', 'ABSENT_DEDUCTION', 'ABSENT_DEDUCTIONS'], 10)),
                     'BASIC_SALARY_EARNED_GHC'               => $basicSalaryEarned ?: $basicSalary,
                     'TRANSPORT_GHC'                         => $this->toDecimal($getCell(['TRANSPORT_GHC', 'TRANSPORT', 'ALLOWANCE', 'TRANSPORT_ALLOWANCE'], 12)),
-                    'WEEKDAY_OVERTIME_HRS'                  => $this->toDecimal($getCell(['WEEKDAY_OVERTIME_HRS', 'WEEKDAY_OT_HRS', 'NORMAL_OT_HRS'], 13)),
+                    'WEEKDAY_OVERTIME_HRS'                  => $this->toDecimal($getCell(['WEEKDAY_OVERTIME_HRS', 'WEEKDAY_OT_HRS', 'WEEKDAY_OT_HOURS', 'NORMAL_OT_HRS'], 13)),
                     'WEEKDAY_OVERTIME_RATE'                 => $this->toDecimal($getCell(['WEEKDAY_OVERTIME_RATE', 'WEEKDAY_OT_RATE'], 14)),
                     'WEEKDAY_OVERTIME_AMOUNT_GHC'           => $this->toDecimal($getCell(['WEEKDAY_OVERTIME_AMOUNT_GHC', 'WEEKDAY_OT_AMOUNT', 'NORMAL_OVERTIME'], 15)),
-                    'WEEKEND_OVERTIME_HRS'                  => $this->toDecimal($getCell(['WEEKEND_OVERTIME_HRS', 'WEEKEND_OT_HRS', 'SATURDAY_OT_HRS'], 16)),
+                    'WEEKEND_OVERTIME_HRS'                  => $this->toDecimal($getCell(['WEEKEND_OVERTIME_HRS', 'WEEKEND_OT_HRS', 'WEEKEND_OT_HOURS', 'SATURDAY_OT_HRS'], 16)),
                     'WEEKEND_OVERTIME_RATE'                 => $this->toDecimal($getCell(['WEEKEND_OVERTIME_RATE', 'WEEKEND_OT_RATE'], 17)),
                     'WEEKEND_OVERTIME_AMOUNT_GHC'           => $this->toDecimal($getCell(['WEEKEND_OVERTIME_AMOUNT_GHC', 'WEEKEND_OT_AMOUNT', 'SATURDAY_OVERTIME'], 18)),
-                    'HOLIDAY_OVERTIME_HRS'                  => $this->toDecimal($getCell(['HOLIDAY_OVERTIME_HRS', 'HOLIDAY_OT_HRS'], 19)),
+                    'HOLIDAY_OVERTIME_HRS'                  => $this->toDecimal($getCell(['HOLIDAY_OVERTIME_HRS', 'HOLIDAY_OT_HRS', 'HOLIDAY_OT_HOURS'], 19)),
                     'HOLIDAY_OVERTIME_RATE'                 => $this->toDecimal($getCell(['HOLIDAY_OVERTIME_RATE', 'HOLIDAY_OT_RATE'], 20)),
-                    'HOLIDAY_OVERTIME_AMOUNT_GHC'           => $this->toDecimal($getCell(['HOLIDAY_OVERTIME_AMOUNT_GHC', 'HOLIDAY_OT_AMOUNT', 'HOLIDAY_OVERTIME'], 21)),
+                    'HOLIDAY_OVERTIME_AMOUNT_GHC'           => $this->toDecimal($getCell(['HOLIDAY_OVERTIME_AMOUNT_GHC', 'HOLIDAY_OT_AMOUNT', 'HOLIDAY_OT_AMT', 'HOLIDAY_OVERTIME'], 21)),
                     'TOTAL_OVERTIME_AMOUNT_GHC'             => $this->toDecimal($getCell(['TOTAL_OVERTIME_AMOUNT_GHC', 'TOTAL_OVERTIME_AMOUNT', 'OVERTIME'], 22)),
                     'GROSS_SALARY_GHC'                      => $this->toDecimal($getCell(['GROSS_SALARY_GHC', 'GROSS_SALARY', 'GROSS_PAY', 'GROSS'], 23)),
                     'MANAGEMENT_FEE_8_PERCENT'              => $this->toDecimal($getCell(['MANAGEMENT_FEE_8_PERCENT', 'MANAGEMENT_FEE_8', 'MANAGEMENT_FEE'], 24)),
                     'GETFUND_2_5_PERCENT'                   => $this->toDecimal($getCell(['GETFUND_2_5_PERCENT', 'GETFUND_2_5', 'GETFUND'], 25)),
                     'NHIL_2_5_PERCENT'                      => $this->toDecimal($getCell(['NHIL_2_5_PERCENT', 'NHIL_2_5', 'NHIL'], 26)),
                     'VAT_15_PERCENT'                        => $this->toDecimal($getCell(['VAT_15_PERCENT', 'VAT_15', 'VAT'], 27)),
-                    'SSF_13_PERCENT'                        => $this->toDecimal($getCell(['SSF_13_PERCENT', 'SSF_13', 'SSNIT_ER_13'], 28)),
+                    'SSF_13_PERCENT'                        => $this->toDecimal($getCell(['SSF_13_PERCENT', 'SSF_13', 'SSF', 'SSNIT_ER_13'], 28)),
                     'COST_TO_AVARA_GHC'                     => $this->toDecimal($getCell(['COST_TO_AVARA_GHC', 'COST_TO_AVARA'], 29)),
                     'SSNIT_EE_0_5_PERCENT'                  => $this->toDecimal($getCell(['SSNIT_EE_0_5_PERCENT', 'SSNIT_EE_5_5_PERCENT', 'SSNIT_EE_5_5', 'SSNIT_EE', 'SSNIT_5_5'], 30)),
                     'PETRA_5_PERCENT'                       => $this->toDecimal($getCell(['PETRA_5_PERCENT', 'PETRA_5', 'PETRA', 'PETRA_FUND'], 31)),
@@ -286,7 +301,7 @@ class AvaraPayController extends Controller
                     'BRANCH'         => trim((string)$getCell(['BRANCH', 'BANK_BRANCH'], 42)) ?: null,
                 ];
 
-                $customValues = PayrollColumn::extractCustomColumnValues($row, $headerIndexMap, $customCols, $tableName);
+                $customValues = PayrollColumn::extractCustomColumnValues($row, $rawHeaders, 'avara');
                 $record = array_merge($record, $customValues);
 
                 $validRecords[] = $record;
