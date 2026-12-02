@@ -29,10 +29,18 @@ class AvaraPayController extends Controller
     private function toDecimal(mixed $value): ?float
     {
         if ($value === null || $value === '') return null;
-        // Remove currency symbols, spaces, commas
-        $cleaned = preg_replace('/[^\d.\-]/', '', str_replace(',', '', (string)$value));
+        if (is_int($value) || is_float($value)) {
+            return round((float)$value, 2);
+        }
+        $str = trim((string)$value);
+        if ($str === '' || $str === '-') return null;
+        $isNegative = str_starts_with($str, '(') && str_ends_with($str, ')');
+        // Remove currency symbols, spaces, commas, parentheses
+        $cleaned = preg_replace('/[^\d.\-]/', '', str_replace(',', '', $str));
         if (!is_numeric($cleaned)) return null;
-        return round((float)$cleaned, 2);
+        $num = (float)$cleaned;
+        if ($isNegative && $num > 0) $num = -$num;
+        return round($num, 2);
     }
 
     /**
@@ -135,7 +143,8 @@ class AvaraPayController extends Controller
             Avarapay::createTableIfNotExists($tableName);
 
             $spreadsheet = IOFactory::load($request->file('file')->getRealPath());
-            $rows        = $spreadsheet->getActiveSheet()->toArray();
+            // Use formatData = false so calculated formula values come back as exact raw numbers
+            $rows        = $spreadsheet->getActiveSheet()->toArray(null, true, false, false);
             
             if (empty($rows)) {
                 return redirect()->route('avarapay.index', ['month' => $selectedMonth])
@@ -176,10 +185,7 @@ class AvaraPayController extends Controller
                     foreach ($aliases as $alias) {
                         $cleanAlias = strtoupper(trim(preg_replace('/[^A-Za-z0-9]/', '', $alias)));
                         if (isset($headerMap[$cleanAlias])) {
-                            $val = $row[$headerMap[$cleanAlias]] ?? null;
-                            if ($val !== null && trim((string)$val) !== '') {
-                                return $val;
-                            }
+                            return $row[$headerMap[$cleanAlias]] ?? null;
                         }
                     }
                     return $row[$defaultIdx] ?? null;
@@ -214,7 +220,11 @@ class AvaraPayController extends Controller
                     }
                 }
 
-                $rawTakeHome = $getCell(['TAKE_HOME_PAY_GHC', 'TAKE_HOME_PAY', 'NET_PAY_GHC', 'NET_PAY', 'TAKE_HOME', 'NET_SALARY'], 37);
+                $rawTakeHome = $getCell([
+                    'TAKE_HOME_PAY_GHC', 'TAKE_HOME_PAY', 'TAKE_HOME_GHC', 'TAKE_HOME',
+                    'NET_PAY_GHC', 'NET_PAY', 'NETPAY', 'NET_SALARY_GHC', 'NET_SALARY',
+                    'FINAL_NET_PAY', 'FINAL_NET_SALARY', 'PAYABLE',
+                ], 37);
                 $takeHomePay = $this->toDecimal($rawTakeHome);
 
                 $basicSalary       = $this->toDecimal($getCell(['BASIC_SALARY_GHC', 'BASIC_SALARY', 'BASE_SALARY', 'BASIC'], 5));
