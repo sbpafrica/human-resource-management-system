@@ -157,8 +157,53 @@ class GmoneyPayController extends Controller
                 $headerRowIndex = 0;
             }
 
-            $headerIndexMap = PayrollColumn::buildHeaderIndexMap($headerRow);
-            $customCols = PayrollColumn::getColumnsForClient('gmoney');
+            $fieldAliases = [
+                'staffid'                => ['staffid', 'staff_id', 'staff id', 'id', 'emp id', 'employee id', 'staff no'],
+                'name'                   => ['name', 'staff name', 'employee name', 'full name', 'fullname'],
+                'date_of_employment'     => ['date of employment', 'employment date', 'date_of_employment', 'start date', 'join date'],
+                'position'               => ['position', 'designation', 'job title', 'role'],
+                'location'               => ['location', 'station', 'branch', 'shop', 'department'],
+                'basic_salary'           => ['basic salary', 'basic_salary', 'basic', 'base salary'],
+                'legal_work_days'        => ['legal work days', 'legal_work_days', 'work days', 'expected days'],
+                'number_of_days_worked'  => ['number of days worked', 'number_of_days_worked', 'days worked', 'actual days'],
+                'leave_days'             => ['leave days', 'leave_days', 'leave'],
+                'total_days_worked'      => ['total days worked', 'total_days_worked', 'total work days'],
+                'number_of_absent_days'  => ['number of absent days', 'number_of_absent_days', 'absent days'],
+                'absent_days_deductions' => ['absent days deductions', 'absent_days_deductions', 'absent deduction'],
+                'basic_salary_earned'    => ['basic salary earned', 'basic_salary_earned', 'earned basic'],
+                'bonus_earned'           => ['bonus earned', 'bonus_earned', 'bonus', 'tt logistics allowance', 'tt_logistics_allowance_earned'],
+                'gross_salary'           => ['gross salary', 'gross_salary', 'gross pay', 'gross'],
+                'management_fee'         => ['management fee', 'management_fee', 'mgt fee'],
+                'getfund'                => ['getfund', 'get fund'],
+                'nhil'                   => ['nhil'],
+                'vat'                    => ['vat'],
+                'ssf'                    => ['ssf', 'ssf 13%', 'employer ssnit', 'ssnit 13%'],
+                'cost_to_gmoney'         => ['cost to gmoney', 'cost_to_gmoney', 'cost to client', 'ctc'],
+                'ssnit_ee'               => ['ssnit ee', 'ssnit_ee', 'ssnit 5.5%', 'employee ssnit'],
+                'petra'                  => ['petra', 'tier 2', 'tier 2 5%'],
+                'taxable_income'         => ['taxable income', 'taxable_income', 'taxable pay'],
+                'paye'                   => ['paye', 'income tax', 'tax'],
+                'total_deductions'       => ['total deductions', 'total_deductions', 'deductions'],
+                'take_home_pay'          => ['take home pay', 'take_home_pay', 'net pay', 'netpay', 'take home', 'net salary'],
+                'bank'                   => ['bank', 'bank name'],
+                'gmoney_number'          => ['gmoney number', 'gmoney_number', 'phone', 'account number', 'momo number'],
+                'wallet_name'            => ['wallet name', 'wallet_name', 'account name'],
+                'ssnit_number'           => ['ssnit number', 'ssnit_number', 'ssnit no', 'ssnit'],
+                'gh_card_number'         => ['gh card number', 'gh_card_number', 'ghana card', 'ghcard'],
+            ];
+
+            $defaultIndexes = [
+                'staffid' => 0, 'name' => 1, 'date_of_employment' => 2, 'position' => 3, 'location' => 4,
+                'basic_salary' => 5, 'legal_work_days' => 6, 'number_of_days_worked' => 7, 'leave_days' => 8,
+                'total_days_worked' => 9, 'number_of_absent_days' => 10, 'absent_days_deductions' => 11,
+                'basic_salary_earned' => 12, 'bonus_earned' => 13, 'gross_salary' => 14, 'management_fee' => 15,
+                'getfund' => 16, 'nhil' => 17, 'vat' => 18, 'ssf' => 19, 'cost_to_gmoney' => 20,
+                'ssnit_ee' => 21, 'petra' => 22, 'taxable_income' => 23, 'paye' => 24, 'total_deductions' => 25,
+                'take_home_pay' => 26, 'bank' => 27, 'gmoney_number' => 28, 'wallet_name' => 29,
+                'ssnit_number' => 30, 'gh_card_number' => 31,
+            ];
+
+            $headerIndexMap = PayrollColumn::buildHeaderIndexMap($headerRow, $fieldAliases, $defaultIndexes);
             $dataRows = array_slice($rows, $headerRowIndex + 1);
 
             $existingIds  = DB::table($tableName)->pluck('staffid')->toArray();
@@ -169,8 +214,8 @@ class GmoneyPayController extends Controller
                 if (empty(array_filter($row, fn($c) => trim((string)$c) !== ''))) continue;
 
                 $rowNum  = $headerRowIndex + $index + 2;
-                $staffid = trim((string) PayrollColumn::extractValue($row, $headerIndexMap, ['staffid', 'staff_id', 'staff id', 'id', 'emp id', 'employee id', 'staff no'], 0, 'string'));
-                $name    = trim((string) PayrollColumn::extractValue($row, $headerIndexMap, ['name', 'staff name', 'employee name', 'full name', 'fullname'], 1, 'string'));
+                $staffid = trim((string) PayrollColumn::extractValue($row, $headerIndexMap['staffid'], 'str', ''));
+                $name    = trim((string) PayrollColumn::extractValue($row, $headerIndexMap['name'], 'str', ''));
 
                 // Skip repeated headers
                 if (in_array(strtolower($staffid), ['staff id', 'staffid', 'staff_id', 'id', 'staff no', 'name', 's/n', 'no']) ||
@@ -193,7 +238,7 @@ class GmoneyPayController extends Controller
 
                 // Parse date_of_employment (column 2)
                 $dateOfEmployment = null;
-                $rawDate = trim((string) PayrollColumn::extractValue($row, $headerIndexMap, ['date of employment', 'employment date', 'date_of_employment', 'start date', 'join date'], 2, 'string'));
+                $rawDate = trim((string) PayrollColumn::extractValue($row, $headerIndexMap['date_of_employment'], 'str', ''));
                 if (!empty($rawDate)) {
                     try {
                         $dateOfEmployment = is_numeric($rawDate)
@@ -204,12 +249,12 @@ class GmoneyPayController extends Controller
                     }
                 }
 
-                $basicSalary = PayrollColumn::extractValue($row, $headerIndexMap, ['basic salary', 'basic_salary', 'basic', 'base salary'], 5, 'decimal');
-                $grossSalary = PayrollColumn::extractValue($row, $headerIndexMap, ['gross salary', 'gross_salary', 'gross pay', 'gross'], 14, 'decimal');
-                $takeHomePay = PayrollColumn::extractValue($row, $headerIndexMap, ['take home pay', 'take_home_pay', 'net pay', 'netpay', 'take home', 'net salary'], 26, 'decimal');
+                $basicSalary = PayrollColumn::extractValue($row, $headerIndexMap['basic_salary'], 'req_num');
+                $grossSalary = PayrollColumn::extractValue($row, $headerIndexMap['gross_salary'], 'req_num');
+                $takeHomePay = PayrollColumn::extractValue($row, $headerIndexMap['take_home_pay'], 'req_num');
 
                 if ($takeHomePay === null && $grossSalary !== null) {
-                    $totalDed = PayrollColumn::extractValue($row, $headerIndexMap, ['total deductions', 'total_deductions', 'deductions'], 25, 'decimal') ?? 0;
+                    $totalDed = PayrollColumn::extractValue($row, $headerIndexMap['total_deductions'], 'num', 0.0);
                     $takeHomePay = round(max(0, (float)$grossSalary - (float)$totalDed), 2);
                 }
 
@@ -222,38 +267,38 @@ class GmoneyPayController extends Controller
                     'staffid'                       => $staffid,
                     'name'                          => $name,
                     'date_of_employment'            => $dateOfEmployment,
-                    'position'                      => trim((string) PayrollColumn::extractValue($row, $headerIndexMap, ['position', 'designation', 'job title', 'role'], 3, 'string')) ?: null,
-                    'location'                      => trim((string) PayrollColumn::extractValue($row, $headerIndexMap, ['location', 'station', 'branch', 'shop', 'department'], 4, 'string')) ?: null,
-                    'basic_salary'                  => $basicSalary,
-                    'legal_work_days'               => PayrollColumn::extractValue($row, $headerIndexMap, ['legal work days', 'legal_work_days', 'work days', 'expected days'], 6, 'int'),
-                    'number_of_days_worked'         => PayrollColumn::extractValue($row, $headerIndexMap, ['number of days worked', 'number_of_days_worked', 'days worked', 'actual days'], 7, 'int'),
-                    'leave_days'                    => PayrollColumn::extractValue($row, $headerIndexMap, ['leave days', 'leave_days', 'leave'], 8, 'int'),
-                    'total_days_worked'             => PayrollColumn::extractValue($row, $headerIndexMap, ['total days worked', 'total_days_worked', 'total work days'], 9, 'int'),
-                    'number_of_absent_days'         => PayrollColumn::extractValue($row, $headerIndexMap, ['number of absent days', 'number_of_absent_days', 'absent days'], 10, 'int'),
-                    'absent_days_deductions'        => PayrollColumn::extractValue($row, $headerIndexMap, ['absent days deductions', 'absent_days_deductions', 'absent deduction'], 11, 'decimal'),
-                    'basic_salary_earned'           => PayrollColumn::extractValue($row, $headerIndexMap, ['basic salary earned', 'basic_salary_earned', 'earned basic'], 12, 'decimal') ?? $basicSalary,
-                    'bonus_earned'                  => PayrollColumn::extractValue($row, $headerIndexMap, ['bonus earned', 'bonus_earned', 'bonus', 'tt logistics allowance', 'tt_logistics_allowance_earned'], 13, 'decimal'),
-                    'gross_salary'                  => $grossSalary,
-                    'management_fee'                => PayrollColumn::extractValue($row, $headerIndexMap, ['management fee', 'management_fee', 'mgt fee'], 15, 'decimal'),
-                    'getfund'                       => PayrollColumn::extractValue($row, $headerIndexMap, ['getfund', 'get fund'], 16, 'decimal'),
-                    'nhil'                          => PayrollColumn::extractValue($row, $headerIndexMap, ['nhil'], 17, 'decimal'),
-                    'vat'                           => PayrollColumn::extractValue($row, $headerIndexMap, ['vat'], 18, 'decimal'),
-                    'ssf'                           => PayrollColumn::extractValue($row, $headerIndexMap, ['ssf', 'ssf 13%', 'employer ssnit', 'ssnit 13%'], 19, 'decimal'),
-                    'cost_to_gmoney'                => PayrollColumn::extractValue($row, $headerIndexMap, ['cost to gmoney', 'cost_to_gmoney', 'cost to client', 'ctc'], 20, 'decimal'),
-                    'ssnit_ee'                      => PayrollColumn::extractValue($row, $headerIndexMap, ['ssnit ee', 'ssnit_ee', 'ssnit 5.5%', 'employee ssnit'], 21, 'decimal'),
-                    'petra'                         => PayrollColumn::extractValue($row, $headerIndexMap, ['petra', 'tier 2', 'tier 2 5%'], 22, 'decimal'),
-                    'taxable_income'                => PayrollColumn::extractValue($row, $headerIndexMap, ['taxable income', 'taxable_income', 'taxable pay'], 23, 'decimal'),
-                    'paye'                          => PayrollColumn::extractValue($row, $headerIndexMap, ['paye', 'income tax', 'tax'], 24, 'decimal'),
-                    'total_deductions'              => PayrollColumn::extractValue($row, $headerIndexMap, ['total deductions', 'total_deductions', 'deductions'], 25, 'decimal'),
+                    'position'                      => PayrollColumn::extractValue($row, $headerIndexMap['position'], 'str'),
+                    'location'                      => PayrollColumn::extractValue($row, $headerIndexMap['location'], 'str'),
+                    'basic_salary'                  => $basicSalary ?? 0.0,
+                    'legal_work_days'               => PayrollColumn::extractValue($row, $headerIndexMap['legal_work_days'], 'int', 0),
+                    'number_of_days_worked'         => PayrollColumn::extractValue($row, $headerIndexMap['number_of_days_worked'], 'int', 0),
+                    'leave_days'                    => PayrollColumn::extractValue($row, $headerIndexMap['leave_days'], 'int', 0),
+                    'total_days_worked'             => PayrollColumn::extractValue($row, $headerIndexMap['total_days_worked'], 'int', 0),
+                    'number_of_absent_days'         => PayrollColumn::extractValue($row, $headerIndexMap['number_of_absent_days'], 'int', 0),
+                    'absent_days_deductions'        => PayrollColumn::extractValue($row, $headerIndexMap['absent_days_deductions'], 'num', 0.0),
+                    'basic_salary_earned'           => PayrollColumn::extractValue($row, $headerIndexMap['basic_salary_earned'], 'req_num') ?? ($basicSalary ?? 0.0),
+                    'bonus_earned'                  => PayrollColumn::extractValue($row, $headerIndexMap['bonus_earned'], 'num', 0.0),
+                    'gross_salary'                  => $grossSalary ?? 0.0,
+                    'management_fee'                => PayrollColumn::extractValue($row, $headerIndexMap['management_fee'], 'num', 0.0),
+                    'getfund'                       => PayrollColumn::extractValue($row, $headerIndexMap['getfund'], 'num', 0.0),
+                    'nhil'                          => PayrollColumn::extractValue($row, $headerIndexMap['nhil'], 'num', 0.0),
+                    'vat'                           => PayrollColumn::extractValue($row, $headerIndexMap['vat'], 'num', 0.0),
+                    'ssf'                           => PayrollColumn::extractValue($row, $headerIndexMap['ssf'], 'num', 0.0),
+                    'cost_to_gmoney'                => PayrollColumn::extractValue($row, $headerIndexMap['cost_to_gmoney'], 'num', 0.0),
+                    'ssnit_ee'                      => PayrollColumn::extractValue($row, $headerIndexMap['ssnit_ee'], 'num', 0.0),
+                    'petra'                         => PayrollColumn::extractValue($row, $headerIndexMap['petra'], 'num', 0.0),
+                    'taxable_income'                => PayrollColumn::extractValue($row, $headerIndexMap['taxable_income'], 'num', 0.0),
+                    'paye'                          => PayrollColumn::extractValue($row, $headerIndexMap['paye'], 'num', 0.0),
+                    'total_deductions'              => PayrollColumn::extractValue($row, $headerIndexMap['total_deductions'], 'num', 0.0),
                     'take_home_pay'                 => $takeHomePay,
-                    'bank'                          => trim((string) PayrollColumn::extractValue($row, $headerIndexMap, ['bank', 'bank name'], 27, 'string')) ?: null,
-                    'gmoney_number'                 => trim((string) PayrollColumn::extractValue($row, $headerIndexMap, ['gmoney number', 'gmoney_number', 'phone', 'account number', 'momo number'], 28, 'string')) ?: null,
-                    'wallet_name'                   => trim((string) PayrollColumn::extractValue($row, $headerIndexMap, ['wallet name', 'wallet_name', 'account name'], 29, 'string')) ?: null,
-                    'ssnit_number'                  => trim((string) PayrollColumn::extractValue($row, $headerIndexMap, ['ssnit number', 'ssnit_number', 'ssnit no', 'ssnit'], 30, 'string')) ?: null,
-                    'gh_card_number'                => trim((string) PayrollColumn::extractValue($row, $headerIndexMap, ['gh card number', 'gh_card_number', 'ghana card', 'ghcard'], 31, 'string')) ?: null,
+                    'bank'                          => PayrollColumn::extractValue($row, $headerIndexMap['bank'], 'str'),
+                    'gmoney_number'                 => PayrollColumn::extractValue($row, $headerIndexMap['gmoney_number'], 'str'),
+                    'wallet_name'                   => PayrollColumn::extractValue($row, $headerIndexMap['wallet_name'], 'str'),
+                    'ssnit_number'                  => PayrollColumn::extractValue($row, $headerIndexMap['ssnit_number'], 'str'),
+                    'gh_card_number'                => PayrollColumn::extractValue($row, $headerIndexMap['gh_card_number'], 'str'),
                 ];
 
-                $customValues = PayrollColumn::extractCustomColumnValues($row, $headerIndexMap, $customCols, $tableName);
+                $customValues = PayrollColumn::extractCustomColumnValues($row, $headerRow, 'gmoney');
                 $record = array_merge($record, $customValues);
 
                 $validRecords[] = $record;

@@ -153,8 +153,6 @@ class AvaraPayController extends Controller
                     $headerMap[$cleanHeader] = $colIdx;
                 }
             }
-            $headerIndexMap = PayrollColumn::buildHeaderIndexMap($rawHeaders);
-            $customCols = PayrollColumn::getColumnsForClient('avara');
 
             $existingIds  = DB::table($tableName)->pluck('STAFFID')->toArray();
             $errors       = [];
@@ -286,7 +284,7 @@ class AvaraPayController extends Controller
                     'BRANCH'         => trim((string)$getCell(['BRANCH', 'BANK_BRANCH'], 42)) ?: null,
                 ];
 
-                $customValues = PayrollColumn::extractCustomColumnValues($row, $headerIndexMap, $customCols, $tableName);
+                $customValues = PayrollColumn::extractCustomColumnValues($row, $rawHeaders, 'avara');
                 $record = array_merge($record, $customValues);
 
                 $validRecords[] = $record;
