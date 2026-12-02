@@ -741,6 +741,8 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/twelliumpay', [TwelliumPayController::class, 'index'])->name('twelliumpay.index');
     Route::post('/twelliumpay/upload', [TwelliumPayController::class, 'upload'])->name('twelliumpay.upload');
     Route::post('/twelliumpay/upload-ot', [TwelliumPayController::class, 'uploadOt'])->name('twelliumpay.upload-ot');
+    Route::post('/twelliumpay/delete-ot', [TwelliumPayController::class, 'deleteOt'])->name('twelliumpay.delete-ot');
+    Route::get('/twelliumpay/export-ot', [TwelliumPayController::class, 'exportOt'])->name('twelliumpay.export-ot');
     Route::post('/twelliumpay/delete', [TwelliumPayController::class, 'delete'])->name('twelliumpay.delete');
     Route::get('/twelliumpay/download-template', [TwelliumPayController::class, 'downloadTemplate'])->name('twelliumpay.download-template');
     Route::get('/twelliumpay/download-ot-template', [TwelliumPayController::class, 'downloadOtTemplate'])->name('twelliumpay.download-ot-template');

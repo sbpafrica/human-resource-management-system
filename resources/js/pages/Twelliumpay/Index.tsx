@@ -1,7 +1,7 @@
 import { Head, router, Link } from "@inertiajs/react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Download, Upload, Clock } from "lucide-react";
+import { Download, Upload, Clock, Trash2 } from "lucide-react";
 import AppLayout from "@/layouts/app-layout";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -193,6 +193,65 @@ export default function TwelliumPay({ records, selectedMonth, formattedMonth, to
  });
  };
 
+ const handleDeleteOt = () => {
+ if (!confirm(`Are you sure you want to delete all uploaded OT records for ${formattedMonth}?`)) {
+ return;
+ }
+ router.post(route("twelliumpay.delete-ot"), { month: data.month }, { preserveScroll: true });
+ };
+
+ const handleExportOt = async () => {
+ try {
+ const csrfToken = document
+ .querySelector('meta[name="csrf-token"]')
+ ?.getAttribute('content');
+
+ if (!csrfToken) throw new Error('CSRF token missing');
+
+ const response = await fetch(
+ route('twelliumpay.export-ot', {
+ month: data.month,
+ search: search || undefined,
+ }),
+ {
+ method: 'GET',
+ headers: {
+ Accept: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+ 'X-CSRF-TOKEN': csrfToken,
+ },
+ }
+ );
+
+ if (!response.ok) {
+ let errorMsg = 'OT export failed';
+ try {
+ const err = await response.json();
+ errorMsg = err.error || errorMsg;
+ } catch {}
+ throw new Error(errorMsg);
+ }
+
+ const blob = await response.blob();
+ const url = window.URL.createObjectURL(blob);
+ const a = document.createElement('a');
+ a.href = url;
+ a.download = `twellium_ot_${data.month}.xlsx`;
+ document.body.appendChild(a);
+ a.click();
+ a.remove();
+ window.URL.revokeObjectURL(url);
+
+ setToastMessage('Twellium OT exported successfully!');
+ setToastType('success');
+ setShowToast(true);
+ } catch (error: any) {
+ console.error('Twellium OT export error:', error);
+ setToastMessage(error.message || 'Failed to export OT');
+ setToastType('error');
+ setShowToast(true);
+ }
+ };
+
  // ──────────────────────────────────────────────────────────────────────
 //  FINAL WORKING VERSION – BOLD + FONT-SIZE 11 + AUTO-SIZED COLUMNS
 // ──────────────────────────────────────────────────────────────────────
@@ -279,11 +338,18 @@ const handleExport = async () => {
  </div>
  )}
  <div className="flex flex-col gap-4">
- <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+ {/* Header & Month Picker */}
+ <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+ <div className="flex items-center gap-3">
  <h1 className="text-2xl font-bold">Twellium</h1>
- <div className="flex flex-col sm:flex-row gap-4">
+ {otCount > 0 && (
+ <span className="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800 border border-amber-200">
+ OT: {otCount} uploaded
+ </span>
+ )}
+ </div>
  <div className="flex items-center gap-2">
- <Label htmlFor="month">Select Month:</Label>
+ <Label htmlFor="month" className="whitespace-nowrap font-medium">Select Month:</Label>
  <Input
  id="month"
  type="month"
@@ -291,17 +357,23 @@ const handleExport = async () => {
  onChange={handleMonthChange}
  min="2020-01"
  max={new Date().toISOString().slice(0, 7)}
- className="w-full sm:w-48"
+ className="w-full sm:w-44"
  />
  </div>
- <Button onClick={handleDownloadTemplate} className="w-full sm:w-auto bg-blue-500 hover:bg-blue-600">
- <Download className="h-4 w-4 mr-2" />
- Download Template
+ </div>
+
+ {/* Action Groups: Payroll & Overtime */}
+ <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+ {/* Payroll Actions */}
+ <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3">
+ <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mr-1">
+ Payroll:
+ </span>
+ <Button size="sm" onClick={handleDownloadTemplate} className="bg-blue-600 hover:bg-blue-700 text-white">
+ <Download className="h-3.5 w-3.5 mr-1.5" />
+ Template
  </Button>
- <Button onClick={handleDownloadOtTemplate} variant="outline" className="w-full sm:w-auto border-amber-500 text-amber-700 hover:bg-amber-50">
- <Download className="h-4 w-4 mr-2" />
- Download OT Template
- </Button>
+
  <Dialog
  open={isBulkUploadOpen}
  onOpenChange={(open) => {
@@ -310,9 +382,9 @@ const handleExport = async () => {
  }}
  >
  <DialogTrigger asChild>
- <Button className="w-full sm:w-auto bg-green-500 hover:bg-green-600">
- <Upload className="h-4 w-4 mr-2" />
- Upload File
+ <Button size="sm" className="bg-green-600 hover:bg-green-700 text-white">
+ <Upload className="h-3.5 w-3.5 mr-1.5" />
+ Upload Payroll
  </Button>
  </DialogTrigger>
  <DialogContent className="p-4 sm:max-w-md w-full">
@@ -343,6 +415,32 @@ const handleExport = async () => {
  </form>
  </DialogContent>
  </Dialog>
+
+ <Button size="sm" onClick={handleExport} className="bg-purple-600 hover:bg-purple-700 text-white">
+ <Download className="h-3.5 w-3.5 mr-1.5" />
+ Export
+ </Button>
+ <Button size="sm" variant="destructive" onClick={handleDelete} disabled={processing}>
+ <Trash2 className="h-3.5 w-3.5 mr-1.5" />
+ Delete
+ </Button>
+ </div>
+
+ {/* Overtime (OT) Actions */}
+ <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3">
+ <span className="text-xs font-semibold uppercase tracking-wider text-amber-700 mr-1">
+ Overtime (OT):
+ </span>
+ <Button
+ size="sm"
+ onClick={handleDownloadOtTemplate}
+ variant="outline"
+ className="border-amber-500 text-amber-700 hover:bg-amber-50"
+ >
+ <Download className="h-3.5 w-3.5 mr-1.5" />
+ OT Template
+ </Button>
+
  <Dialog
  open={isOtUploadOpen}
  onOpenChange={(open) => {
@@ -352,8 +450,8 @@ const handleExport = async () => {
  }}
  >
  <DialogTrigger asChild>
- <Button className="w-full sm:w-auto bg-amber-600 hover:bg-amber-700 text-white">
- <Clock className="h-4 w-4 mr-2" />
+ <Button size="sm" className="bg-amber-600 hover:bg-amber-700 text-white">
+ <Clock className="h-3.5 w-3.5 mr-1.5" />
  Upload OT {otCount > 0 ? `(${otCount})` : ""}
  </Button>
  </DialogTrigger>
@@ -404,11 +502,33 @@ const handleExport = async () => {
  </form>
  </DialogContent>
  </Dialog>
+
+ <Button
+ size="sm"
+ onClick={handleExportOt}
+ disabled={otCount === 0}
+ className="bg-teal-600 hover:bg-teal-700 text-white"
+ >
+ <Download className="h-3.5 w-3.5 mr-1.5" />
+ Export OT {otCount > 0 ? `(${otCount})` : ""}
+ </Button>
+ <Button
+ size="sm"
+ variant="outline"
+ onClick={handleDeleteOt}
+ disabled={otProcessing || otCount === 0}
+ className="border-red-400 text-red-600 hover:bg-red-50"
+ >
+ <Trash2 className="h-3.5 w-3.5 mr-1.5" />
+ Delete OT
+ </Button>
  </div>
  </div>
- <div className="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-4">
+
+ {/* Search & Sort Filter Bar */}
+ <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
  <div className="flex items-center gap-2">
- <Label htmlFor="search">Search:</Label>
+ <Label htmlFor="search" className="whitespace-nowrap">Search:</Label>
  <Input
  id="search"
  type="text"
@@ -416,13 +536,13 @@ const handleExport = async () => {
  onChange={handleSearchChange}
  onKeyUp={handleSearchSort}
  placeholder="Search by Staff ID, Name, or Bank..."
- className="w-full sm:w-48"
+ className="w-full sm:w-64"
  />
  </div>
  <div className="flex items-center gap-2">
- <Label htmlFor="sort">Sort By:</Label>
+ <Label htmlFor="sort" className="whitespace-nowrap">Sort By:</Label>
  <Select value={sort} onValueChange={handleSortChange}>
- <SelectTrigger id="sort" className="w-full sm:w-48">
+ <SelectTrigger id="sort" className="w-full sm:w-52">
  <SelectValue placeholder="Sort By" />
  </SelectTrigger>
  <SelectContent>
@@ -437,13 +557,6 @@ const handleExport = async () => {
  </SelectContent>
  </Select>
  </div>
- <Button variant="destructive" onClick={handleDelete} disabled={processing} className="w-full sm:w-auto">
- Delete Records
- </Button>
- <Button onClick={handleExport} className="w-full sm:w-auto bg-purple-500 hover:bg-purple-600">
- <Download className="h-4 w-4 mr-2" />
- Export to Excel
- </Button>
  </div>
  </div>
  <Card>

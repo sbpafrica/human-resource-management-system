@@ -915,4 +915,147 @@ public function export(Request $request)
             'Pragma'              => 'public',
         ]);
     }
+
+    public function exportOt(Request $request)
+    {
+        $request->validate([
+            'month'  => ['nullable', 'date_format:Y-m', 'after_or_equal:2020-01'],
+            'search' => ['nullable', 'string', 'max:150'],
+        ]);
+
+        $month = $request->input('month', now()->format('Y-m'));
+        $date = Carbon::createFromFormat('Y-m', $month);
+        $formattedMonth = $date->format('F Y');
+
+        if (!Schema::hasTable('twellium_overtimes')) {
+            return response()->json(['error' => 'OT table is missing.'], 404);
+        }
+
+        $query = TwelliumOvertime::where('month', $month)->orderBy('id');
+        if ($search = trim((string) $request->input('search', ''))) {
+            $query->where(function ($q) use ($search) {
+                $q->where('staff_id', 'like', "%{$search}%")
+                  ->orWhere('staff_name', 'like', "%{$search}%")
+                  ->orWhere('designation', 'like', "%{$search}%");
+            });
+        }
+
+        $rows = $query->get();
+        if ($rows->isEmpty()) {
+            return response()->json(['error' => "No OT records found for {$formattedMonth}."], 404);
+        }
+
+        $spreadsheet = new Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('Twellium OT');
+
+        $headers = [
+            '#',
+            'STAFF ID',
+            'STAFF',
+            'ID',
+            'BAS. SAL.',
+            'RATE',
+            'DESIG.',
+            'TOT. WORKDAY OT (1.50)',
+            'WORKDAY OT AMNT.',
+            'TOT. OFFDAY & HOLIDAY OT (2.00)',
+            'OFFDAY & HOLIDAY OT AMNT.',
+            'TOTAL SPECIAL DAY OT',
+            'SPECIAL DAY OT AMNT.',
+            'TOT. OT',
+            'TOT. OT AMT.',
+        ];
+        $sheet->fromArray($headers, null, 'A1');
+
+        $rowNum = 2;
+        $sumWorkday = 0.0;
+        $sumOffday = 0.0;
+        $sumSpecial = 0.0;
+        $sumTotal = 0.0;
+
+        foreach ($rows as $idx => $rec) {
+            $sheet->fromArray([
+                $idx + 1,
+                $rec->staff_id,
+                $rec->staff_name ?? '',
+                $rec->clock_id ?? '',
+                (float) $rec->basic_salary,
+                (float) $rec->rate,
+                $rec->designation ?? '',
+                (float) $rec->workday_ot_hours,
+                (float) $rec->workday_ot_amount,
+                (float) $rec->offday_holiday_ot_hours,
+                (float) $rec->offday_holiday_ot_amount,
+                (float) $rec->special_day_ot_hours,
+                (float) $rec->special_day_ot_amount,
+                (float) $rec->total_ot_hours,
+                (float) $rec->total_ot_amount,
+            ], null, "A{$rowNum}");
+
+            $sumWorkday += (float) $rec->workday_ot_amount;
+            $sumOffday  += (float) $rec->offday_holiday_ot_amount;
+            $sumSpecial += (float) $rec->special_day_ot_amount;
+            $sumTotal   += (float) $rec->total_ot_amount;
+            $rowNum++;
+        }
+
+        // Totals row
+        $sheet->setCellValue("A{$rowNum}", 'Totals');
+        $sheet->setCellValue("I{$rowNum}", round($sumWorkday, 2));
+        $sheet->setCellValue("K{$rowNum}", round($sumOffday, 2));
+        $sheet->setCellValue("M{$rowNum}", round($sumSpecial, 2));
+        $sheet->setCellValue("O{$rowNum}", round($sumTotal, 2));
+        $sheet->getStyle("A{$rowNum}:O{$rowNum}")->getFont()->setBold(true);
+
+        $sheet->getParent()->getDefaultStyle()->getFont()->setName('Calibri')->setSize(11);
+        $headerStyle = $sheet->getStyle('A1:O1');
+        $headerStyle->getFont()->setBold(true);
+        $headerStyle->getFill()
+            ->setFillType(Fill::FILL_SOLID)
+            ->getStartColor()->setARGB('FDE68A');
+
+        $sheet->getStyle("E2:E{$rowNum}")->getNumberFormat()->setFormatCode('#,##0.00');
+        $sheet->getStyle("H2:O{$rowNum}")->getNumberFormat()->setFormatCode('#,##0.00');
+
+        for ($col = 1; $col <= count($headers); $col++) {
+            $colLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($col);
+            $sheet->getColumnDimension($colLetter)->setAutoSize(true);
+        }
+
+        $writer = new Xlsx($spreadsheet);
+        $fileName = "twellium_ot_{$month}.xlsx";
+
+        return response()->streamDownload(function () use ($writer) {
+            if (ob_get_level() > 0) {
+                ob_end_clean();
+            }
+            $writer->save('php://output');
+        }, $fileName, [
+            'Content-Type'        => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition' => 'attachment; filename="' . $fileName . '"',
+            'Cache-Control'       => 'max-age=0, no-cache, no-store, must-revalidate',
+            'Pragma'              => 'public',
+        ]);
+    }
+
+    public function deleteOt(Request $request)
+    {
+        $request->validate([
+            'month' => ['required', 'date_format:Y-m', 'after_or_equal:2020-01'],
+        ]);
+
+        $month = $request->input('month');
+        $formattedMonth = Carbon::createFromFormat('Y-m', $month)->format('F Y');
+
+        if (!Schema::hasTable('twellium_overtimes')) {
+            return redirect()->route('twelliumpay.index', ['month' => $month])
+                ->with('error', 'OT table is missing.');
+        }
+
+        $deleted = TwelliumOvertime::where('month', $month)->delete();
+
+        return redirect()->route('twelliumpay.index', ['month' => $month])
+            ->with('success', "Deleted {$deleted} OT records for {$formattedMonth}.");
+    }
 }

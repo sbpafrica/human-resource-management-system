@@ -1409,7 +1409,7 @@ export default function PayrollColumnsIndex({
                       const isStaffId = col.locked || col.column_name === 'staff_id';
                       return (
                         <TableRow key={col.column_name}>
-                          <TableCell className="font-medium">
+                          <TableCell className="font-medium whitespace-normal break-words min-w-[200px] max-w-[260px]">
                             <div>{col.display_label}</div>
                             {col.description && (
                               <div className="text-xs text-gray-500 mt-0.5">{col.description}</div>
@@ -1420,7 +1420,7 @@ export default function PayrollColumnsIndex({
                               {col.column_name}
                             </code>
                           </TableCell>
-                          <TableCell className="text-xs text-gray-600 max-w-xs">
+                          <TableCell className="text-xs text-gray-600 whitespace-normal break-words min-w-[200px] max-w-[260px]">
                             {col.header_aliases || '—'}
                           </TableCell>
                           <TableCell>
