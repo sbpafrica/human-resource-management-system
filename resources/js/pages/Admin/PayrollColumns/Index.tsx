@@ -46,6 +46,7 @@ import {
   Search,
   SlidersHorizontal,
   Sparkles,
+  Clock,
 } from 'lucide-react';
 
 interface ClientItem {
@@ -95,6 +96,7 @@ interface Props {
   selectedClient: string;
   columns: PayrollColumnItem[];
   standardColumns?: StandardColumnItem[];
+  twelliumOtColumns?: StandardColumnItem[];
   existingColumns: string[];
   isTailored?: boolean;
   showAll?: boolean;
@@ -110,6 +112,7 @@ export default function PayrollColumnsIndex({
   selectedClient,
   columns,
   standardColumns = [],
+  twelliumOtColumns = [],
   existingColumns,
   isTailored = false,
   showAll = false,
@@ -117,7 +120,13 @@ export default function PayrollColumnsIndex({
   flash,
 }: Props) {
   // Navigation Tab State
-  const [activeTab, setActiveTab] = useState<'custom' | 'standard'>('custom');
+  const [activeTab, setActiveTab] = useState<'custom' | 'standard' | 'twellium_ot'>('custom');
+
+  useEffect(() => {
+    if (selectedClient !== 'twellium' && activeTab === 'twellium_ot') {
+      setActiveTab('custom');
+    }
+  }, [selectedClient, activeTab]);
 
   // Custom Column Create Dialog State
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -396,7 +405,7 @@ export default function PayrollColumnsIndex({
     router.post(
       '/admin/payroll-columns/standard',
       {
-        client_dbname: selectedClient,
+        client_dbname: editingStandardCol.client_dbname === 'twellium_ot' ? 'twellium_ot' : selectedClient,
         column_name: editingStandardCol.column_name,
         display_label: stdDisplayLabel.trim(),
         header_aliases: stdHeaderAliases.trim() || null,
@@ -429,7 +438,7 @@ export default function PayrollColumnsIndex({
       router.post(
         '/admin/payroll-columns/standard-delete',
         {
-          client_dbname: selectedClient,
+          client_dbname: col.client_dbname === 'twellium_ot' ? 'twellium_ot' : selectedClient,
           column_name: col.column_name,
         },
         {
@@ -455,7 +464,7 @@ export default function PayrollColumnsIndex({
       router.post(
         '/admin/payroll-columns/standard-reset',
         {
-          client_dbname: selectedClient,
+          client_dbname: col.client_dbname === 'twellium_ot' ? 'twellium_ot' : selectedClient,
           column_name: col.column_name,
         },
         {
@@ -889,6 +898,29 @@ export default function PayrollColumnsIndex({
               <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" title={`${standardOverridesCount} column(s) customized`} />
             )}
           </button>
+
+          {selectedClient === 'twellium' && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('twellium_ot')}
+              className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold transition-all cursor-pointer ${
+                activeTab === 'twellium_ot'
+                  ? 'bg-amber-600 text-white shadow-sm'
+                  : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-100 dark:hover:bg-gray-800'
+              }`}
+            >
+              <Clock className="w-4 h-4" />
+              <span>Twellium OT Columns</span>
+              <Badge
+                variant="outline"
+                className={`ml-1 text-xs ${
+                  activeTab === 'twellium_ot' ? 'border-amber-400 bg-amber-700/50 text-white' : 'text-gray-600 dark:text-gray-400'
+                }`}
+              >
+                {twelliumOtColumns.length}
+              </Badge>
+            </button>
+          )}
         </div>
 
         {/* ================= TAB 1: CUSTOM COLUMNS ================= */}
@@ -1344,6 +1376,114 @@ export default function PayrollColumnsIndex({
               </CardContent>
             </Card>
           </div>
+        )}
+
+        {/* ================= TAB 3: TWELLIUM OT COLUMNS ================= */}
+        {activeTab === 'twellium_ot' && selectedClient === 'twellium' && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Clock className="w-5 h-5 text-amber-600" />
+                Twellium Overtime (OT) Columns
+              </CardTitle>
+              <CardDescription>
+                Edit display labels, Excel header aliases, and payslip visibility for Twellium&apos;s separate OT upload sheet (<code className="text-xs">twellium_overtimes</code>).
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>OT Display Label</TableHead>
+                      <TableHead>DB Column</TableHead>
+                      <TableHead>Excel Header Aliases</TableHead>
+                      <TableHead>Section</TableHead>
+                      <TableHead>Show in Payslip</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead className="text-right">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {twelliumOtColumns.map((col) => {
+                      const isStaffId = col.locked || col.column_name === 'staff_id';
+                      return (
+                        <TableRow key={col.column_name}>
+                          <TableCell className="font-medium">
+                            <div>{col.display_label}</div>
+                            {col.description && (
+                              <div className="text-xs text-gray-500 mt-0.5">{col.description}</div>
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            <code className="text-xs bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">
+                              {col.column_name}
+                            </code>
+                          </TableCell>
+                          <TableCell className="text-xs text-gray-600 max-w-xs">
+                            {col.header_aliases || '—'}
+                          </TableCell>
+                          <TableCell>
+                            <Badge variant="outline" className="capitalize text-xs">
+                              {col.payslip_section.replace('_', ' ')}
+                            </Badge>
+                          </TableCell>
+                          <TableCell>
+                            {col.show_in_payslip ? (
+                              <Badge variant="default" className="bg-emerald-600 text-xs">Yes</Badge>
+                            ) : (
+                              <Badge variant="secondary" className="text-xs">No</Badge>
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            {col.has_override ? (
+                              <Badge variant="outline" className="text-blue-600 border-blue-300 text-xs">
+                                Overridden
+                              </Badge>
+                            ) : (
+                              <span className="text-xs text-gray-400">Default</span>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            {isStaffId ? (
+                              <div className="flex items-center justify-end gap-1 text-xs text-amber-700 font-medium">
+                                <ShieldCheck className="w-4 h-4 text-amber-600" />
+                                <span>Protected ID</span>
+                              </div>
+                            ) : (
+                              <div className="flex items-center justify-end gap-1">
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => handleOpenStandardEdit(col)}
+                                  className="text-blue-600 hover:text-blue-700 hover:bg-blue-50"
+                                  title="Edit OT column label & Excel header mapping"
+                                >
+                                  <Pencil className="w-4 h-4 mr-1" />
+                                  <span>Edit</span>
+                                </Button>
+                                {col.has_override && (
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => handleResetStandard(col)}
+                                    className="text-amber-600 hover:text-amber-700 hover:bg-amber-50"
+                                    title="Reset OT column to default"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                  </Button>
+                                )}
+                              </div>
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+            </CardContent>
+          </Card>
         )}
 
         {/* Architecture & Workflow Guidance Card */}

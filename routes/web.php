@@ -286,6 +286,12 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     Route::get('/menu', [MenuController::class, 'getMenu'])->name('menu');
 
+    // Unified GRA PAYE Portal
+    Route::get('/paye-portal', [App\Http\Controllers\PayePortalController::class, 'index'])->name('paye-portal.index');
+    Route::post('/paye-portal/settings', [App\Http\Controllers\PayePortalController::class, 'saveSettings'])->name('paye-portal.settings');
+    Route::post('/paye-portal/export-xlsm', [App\Http\Controllers\PayePortalController::class, 'exportXlsm'])->name('paye-portal.export-xlsm');
+    Route::post('/paye-portal/export-csv', [App\Http\Controllers\PayePortalController::class, 'exportCsv'])->name('paye-portal.export-csv');
+
     Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('/users', [App\Http\Controllers\Admin\UserController::class, 'index'])->name('users.index');
         Route::get('/users/{user}/edit', [App\Http\Controllers\Admin\UserController::class, 'edit'])->name('users.edit');
@@ -734,8 +740,10 @@ Route::middleware(['auth'])->group(function () {
     // Twellium Pay Routes
     Route::get('/twelliumpay', [TwelliumPayController::class, 'index'])->name('twelliumpay.index');
     Route::post('/twelliumpay/upload', [TwelliumPayController::class, 'upload'])->name('twelliumpay.upload');
+    Route::post('/twelliumpay/upload-ot', [TwelliumPayController::class, 'uploadOt'])->name('twelliumpay.upload-ot');
     Route::post('/twelliumpay/delete', [TwelliumPayController::class, 'delete'])->name('twelliumpay.delete');
     Route::get('/twelliumpay/download-template', [TwelliumPayController::class, 'downloadTemplate'])->name('twelliumpay.download-template');
+    Route::get('/twelliumpay/download-ot-template', [TwelliumPayController::class, 'downloadOtTemplate'])->name('twelliumpay.download-ot-template');
     Route::get('/twelliumpay/export', [TwelliumPayController::class, 'export'])->name('twelliumpay.export');
 
     // Twellium Accra Pay Routes

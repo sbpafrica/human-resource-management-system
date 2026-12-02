@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Client;
 use App\Models\PayrollColumn;
+use App\Models\TwelliumOvertime;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -62,6 +63,9 @@ class PayrollColumnController extends Controller
             ->get();
 
         $standardColumns = PayrollColumn::getStandardColumnsWithOverrides($selectedClient, !$showAll);
+        $twelliumOtColumns = $selectedClient === 'twellium'
+            ? TwelliumOvertime::getOtColumnsWithOverrides()
+            : [];
         $existingColumns = $this->getClientTableColumns($selectedClient);
         $totalCanonicalCount = count(PayrollColumn::getCanonicalStandardColumns());
 
@@ -70,6 +74,7 @@ class PayrollColumnController extends Controller
             'selectedClient'     => $selectedClient,
             'columns'            => $columns,
             'standardColumns'    => $standardColumns,
+            'twelliumOtColumns'  => $twelliumOtColumns,
             'existingColumns'    => $existingColumns,
             'isTailored'         => ($selectedClient !== 'all' && !$showAll),
             'showAll'            => $showAll,
@@ -265,12 +270,15 @@ class PayrollColumnController extends Controller
             return redirect()->back()->with('error', 'Staff ID is a protected core identifier and cannot be renamed.');
         }
 
-        $canonical = PayrollColumn::getCanonicalStandardColumns();
+        $isTwelliumOt = $validated['client_dbname'] === 'twellium_ot';
+        $canonical = $isTwelliumOt
+            ? TwelliumOvertime::getOtColumnDefinitions()
+            : PayrollColumn::getCanonicalStandardColumns();
         $defaultDef = $canonical[$colName] ?? null;
         $defaultLabel = $defaultDef['display_label'] ?? ucwords(str_replace('_', ' ', $colName));
         $dataType = $defaultDef['data_type'] ?? 'varchar(100)';
 
-        $client = Client::where('client_dbname', $validated['client_dbname'])->first();
+        $client = Client::where('client_dbname', $isTwelliumOt ? 'twellium' : $validated['client_dbname'])->first();
 
         $record = PayrollColumn::where('client_dbname', $validated['client_dbname'])
             ->where('column_name', $colName)
@@ -307,8 +315,9 @@ class PayrollColumnController extends Controller
             ]);
         }
 
-        return redirect()->route('admin.payroll-columns.index', ['client' => $validated['client_dbname']])
-            ->with('success', "Standard column '{$colName}' updated. New label '{$validated['display_label']}' will reflect in payslips, templates, and map changed Excel headers securely.");
+        $redirectClient = $isTwelliumOt ? 'twellium' : $validated['client_dbname'];
+        return redirect()->route('admin.payroll-columns.index', ['client' => $redirectClient])
+            ->with('success', "Column '{$colName}' updated. New label '{$validated['display_label']}' will reflect in payslips, templates, and Excel header mapping.");
     }
 
     /**
@@ -354,7 +363,8 @@ class PayrollColumnController extends Controller
 
         PayrollColumn::restoreStandardColumn($clientDb, $colName);
 
-        return redirect()->route('admin.payroll-columns.index', ['client' => $clientDb])
+        $redirectClient = $clientDb === 'twellium_ot' ? 'twellium' : $clientDb;
+        return redirect()->route('admin.payroll-columns.index', ['client' => $redirectClient])
             ->with('success', "Standard column '{$colName}' restored to system default.");
     }
 

@@ -2,12 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\TwelliumOvertime;
 use App\Models\Twelliumpay;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use PhpOffice\PhpSpreadsheet\Reader\Xlsx as XlsxReader;
  use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
@@ -26,12 +28,17 @@ class TwelliumPayController extends Controller
     $date = Carbon::createFromFormat('Y-m', $month);
     $tableName = 'twellium' . strtolower($date->format('F')) . $date->format('y');
 
+    $otCount = Schema::hasTable('twellium_overtimes')
+        ? TwelliumOvertime::where('month', $month)->count()
+        : 0;
+
     if (!DB::getSchemaBuilder()->hasTable($tableName)) {
         return Inertia::render('Twelliumpay/Index', [
             'records' => new \Illuminate\Pagination\LengthAwarePaginator([], 0, 10),
             'selectedMonth' => $month,
             'formattedMonth' => $date->format('F Y'),
             'totalRecords' => 0,
+            'otCount' => $otCount,
             'searchCount' => null,
             'flash' => ['error' => "No data available for {$date->format('F Y')}. Please upload data."],
         ]);
@@ -90,6 +97,7 @@ class TwelliumPayController extends Controller
         'selectedMonth' => $month,
         'formattedMonth' => $date->format('F Y'),
         'totalRecords' => $totalRecords,
+        'otCount' => $otCount,
         'searchCount' => $searchCount,
         'flash' => ['success' => session('success'), 'error' => session('error')],
     ]);
@@ -622,6 +630,278 @@ public function export(Request $request)
         $writer = \PhpOffice\PhpSpreadsheet\IOFactory::createWriter($spreadsheet, 'Xlsx');
         $fileName = 'twellium_template.xlsx';
         $writer = new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet);
+
+        return response()->streamDownload(function () use ($writer) {
+            if (ob_get_level() > 0) {
+                ob_end_clean();
+            }
+            $writer->save('php://output');
+        }, $fileName, [
+            'Content-Type'        => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition' => 'attachment; filename="' . $fileName . '"',
+            'Cache-Control'       => 'max-age=0, no-cache, no-store, must-revalidate',
+            'Pragma'              => 'public',
+        ]);
+    }
+
+    public function uploadOt(Request $request)
+    {
+        $request->validate([
+            'month' => ['required', 'date_format:Y-m', 'after_or_equal:2020-01'],
+            'file'  => ['required', 'file', 'mimes:xlsx,xls,csv,ods', 'max:20480'],
+        ]);
+
+        $selectedMonth = $request->input('month');
+        $date = Carbon::createFromFormat('Y-m', $selectedMonth);
+        $formattedMonth = $date->format('F Y');
+
+        if (!Schema::hasTable('twellium_overtimes')) {
+            return redirect()->route('twelliumpay.index', ['month' => $selectedMonth])
+                ->with('error', 'OT table is missing. Please run database migrations.');
+        }
+
+        try {
+            $file = $request->file('file');
+            $ext = strtolower($file->getClientOriginalExtension());
+            $reader = match ($ext) {
+                'csv'  => new \PhpOffice\PhpSpreadsheet\Reader\Csv(),
+                'xls'  => new \PhpOffice\PhpSpreadsheet\Reader\Xls(),
+                'ods'  => new \PhpOffice\PhpSpreadsheet\Reader\Ods(),
+                default => new \PhpOffice\PhpSpreadsheet\Reader\Xlsx(),
+            };
+            $reader->setReadDataOnly(true);
+            $spreadsheet = $reader->load($file->getRealPath());
+            $rows = $spreadsheet->getActiveSheet()->toArray(null, true, false, false);
+
+            if (empty($rows)) {
+                return redirect()->route('twelliumpay.index', ['month' => $selectedMonth])
+                    ->with('error', 'Uploaded OT file is empty.');
+            }
+
+            // Locate header row dynamically
+            $headerRowIndex = null;
+            $headerRow = [];
+            foreach ($rows as $rIdx => $r) {
+                if ($rIdx > 10) {
+                    break;
+                }
+                $matches = 0;
+                foreach ($r as $cell) {
+                    if (!is_string($cell)) {
+                        continue;
+                    }
+                    $norm = strtolower(trim(preg_replace('/[\s\xc2\xa0]+/u', ' ', $cell)));
+                    if (str_contains($norm, 'staff id') || str_contains($norm, 'workday ot') || str_contains($norm, 'offday') || str_contains($norm, 'tot. ot')) {
+                        $matches++;
+                    }
+                }
+                if ($matches >= 2) {
+                    $headerRowIndex = $rIdx;
+                    $headerRow = $r;
+                    break;
+                }
+            }
+
+            if ($headerRowIndex === null) {
+                $headerRowIndex = 0;
+                $headerRow = $rows[0] ?? [];
+            }
+
+            // Map column indices by header text (including any overrides from Manage Payroll Columns)
+            $otOverrideMap = [];
+            foreach (TwelliumOvertime::getOtColumnsWithOverrides() as $otDef) {
+                $aliases = array_filter(array_map(
+                    fn ($a) => strtolower(trim(preg_replace('/[\s\xc2\xa0]+/u', ' ', $a))),
+                    preg_split('/[,;|\n\r]+/', (string) ($otDef['header_aliases'] ?? ''))
+                ));
+                $aliases[] = strtolower(trim($otDef['display_label']));
+                $aliases[] = strtolower(trim($otDef['column_name']));
+                $otOverrideMap[$otDef['column_name']] = array_unique($aliases);
+            }
+
+            $colMap = [];
+            foreach ($headerRow as $idx => $h) {
+                $norm = strtolower(trim(preg_replace('/[\s\xc2\xa0]+/u', ' ', (string) $h)));
+                if ($norm === '') {
+                    continue;
+                }
+
+                $matched = false;
+                foreach ($otOverrideMap as $dbCol => $aliases) {
+                    if (in_array($norm, $aliases, true)) {
+                        $colMap[$dbCol] = $idx;
+                        $matched = true;
+                        break;
+                    }
+                }
+                if ($matched) {
+                    continue;
+                }
+
+                if ($norm === 'staff id' || $norm === 'staffid' || $norm === 'employ') {
+                    $colMap['staff_id'] = $idx;
+                } elseif ($norm === 'staff' || $norm === 'staff name' || $norm === 'name') {
+                    $colMap['staff_name'] = $idx;
+                } elseif ($norm === 'id' || $norm === 'clock id') {
+                    $colMap['clock_id'] = $idx;
+                } elseif (str_starts_with($norm, 'bas. sal') || $norm === 'basic' || $norm === 'basic salary') {
+                    $colMap['basic_salary'] = $idx;
+                } elseif ($norm === 'rate') {
+                    $colMap['rate'] = $idx;
+                } elseif (str_starts_with($norm, 'desig') || $norm === 'position') {
+                    $colMap['designation'] = $idx;
+                } elseif (str_contains($norm, 'workday ot') && !str_contains($norm, 'amnt') && !str_contains($norm, 'amt')) {
+                    $colMap['workday_ot_hours'] = $idx;
+                } elseif (str_contains($norm, 'workday ot') && (str_contains($norm, 'amnt') || str_contains($norm, 'amt'))) {
+                    $colMap['workday_ot_amount'] = $idx;
+                } elseif (str_contains($norm, 'offday') && !str_contains($norm, 'amnt') && !str_contains($norm, 'amt')) {
+                    $colMap['offday_holiday_ot_hours'] = $idx;
+                } elseif (str_contains($norm, 'offday') && (str_contains($norm, 'amnt') || str_contains($norm, 'amt'))) {
+                    $colMap['offday_holiday_ot_amount'] = $idx;
+                } elseif (str_contains($norm, 'special day ot') && !str_contains($norm, 'amnt') && !str_contains($norm, 'amt')) {
+                    $colMap['special_day_ot_hours'] = $idx;
+                } elseif (str_contains($norm, 'special day ot') && (str_contains($norm, 'amnt') || str_contains($norm, 'amt'))) {
+                    $colMap['special_day_ot_amount'] = $idx;
+                } elseif (($norm === 'tot. ot' || $norm === 'total ot' || $norm === 'total ot hours') && !str_contains($norm, 'amt') && !str_contains($norm, 'amnt')) {
+                    $colMap['total_ot_hours'] = $idx;
+                } elseif (str_contains($norm, 'tot. ot amt') || str_contains($norm, 'total ot amt') || str_contains($norm, 'tot. ot amnt')) {
+                    $colMap['total_ot_amount'] = $idx;
+                }
+            }
+
+            if (!isset($colMap['staff_id'])) {
+                return redirect()->route('twelliumpay.index', ['month' => $selectedMonth])
+                    ->with('error', 'Could not find "STAFF ID" column in the uploaded OT file.');
+            }
+
+            $parseNum = function ($val): float {
+                if ($val === null || $val === '') {
+                    return 0.0;
+                }
+                if (is_numeric($val)) {
+                    return (float) $val;
+                }
+                $cleaned = str_replace([',', 'GHS', 'GH¢', ' '], '', (string) $val);
+                return is_numeric($cleaned) ? (float) $cleaned : 0.0;
+            };
+
+            $dataRows = array_slice($rows, $headerRowIndex + 1);
+            $savedCount = 0;
+
+            foreach ($dataRows as $r) {
+                $firstCell = strtolower(trim((string) ($r[0] ?? '')));
+                if ($firstCell === 'totals' || $firstCell === 'total') {
+                    continue;
+                }
+
+                $staffId = trim((string) ($r[$colMap['staff_id']] ?? ''));
+                if ($staffId === '' || strtolower($staffId) === 'totals' || strtolower($staffId) === 'total') {
+                    continue;
+                }
+
+                $workdayHrs = isset($colMap['workday_ot_hours']) ? $parseNum($r[$colMap['workday_ot_hours']] ?? 0) : 0.0;
+                $workdayAmt = isset($colMap['workday_ot_amount']) ? $parseNum($r[$colMap['workday_ot_amount']] ?? 0) : 0.0;
+                $offdayHrs  = isset($colMap['offday_holiday_ot_hours']) ? $parseNum($r[$colMap['offday_holiday_ot_hours']] ?? 0) : 0.0;
+                $offdayAmt  = isset($colMap['offday_holiday_ot_amount']) ? $parseNum($r[$colMap['offday_holiday_ot_amount']] ?? 0) : 0.0;
+                $specialHrs = isset($colMap['special_day_ot_hours']) ? $parseNum($r[$colMap['special_day_ot_hours']] ?? 0) : 0.0;
+                $specialAmt = isset($colMap['special_day_ot_amount']) ? $parseNum($r[$colMap['special_day_ot_amount']] ?? 0) : 0.0;
+                $totHrs     = isset($colMap['total_ot_hours']) ? $parseNum($r[$colMap['total_ot_hours']] ?? 0) : ($workdayHrs + $offdayHrs + $specialHrs);
+                $totAmt     = isset($colMap['total_ot_amount']) ? $parseNum($r[$colMap['total_ot_amount']] ?? 0) : ($workdayAmt + $offdayAmt + $specialAmt);
+
+                TwelliumOvertime::updateOrCreate(
+                    [
+                        'month'    => $selectedMonth,
+                        'staff_id' => $staffId,
+                    ],
+                    [
+                        'staff_name'              => isset($colMap['staff_name']) ? trim((string) ($r[$colMap['staff_name']] ?? '')) : null,
+                        'clock_id'                => isset($colMap['clock_id']) ? trim((string) ($r[$colMap['clock_id']] ?? '')) : null,
+                        'basic_salary'            => isset($colMap['basic_salary']) ? $parseNum($r[$colMap['basic_salary']] ?? 0) : 0.0,
+                        'rate'                    => isset($colMap['rate']) ? $parseNum($r[$colMap['rate']] ?? 0) : 0.0,
+                        'designation'             => isset($colMap['designation']) ? trim((string) ($r[$colMap['designation']] ?? '')) : null,
+                        'workday_ot_hours'        => $workdayHrs,
+                        'workday_ot_amount'       => $workdayAmt,
+                        'offday_holiday_ot_hours' => $offdayHrs,
+                        'offday_holiday_ot_amount'=> $offdayAmt,
+                        'special_day_ot_hours'    => $specialHrs,
+                        'special_day_ot_amount'   => $specialAmt,
+                        'total_ot_hours'          => $totHrs,
+                        'total_ot_amount'         => $totAmt,
+                        'uploaded_by'             => $request->user()?->id,
+                    ]
+                );
+                $savedCount++;
+            }
+
+            return redirect()->route('twelliumpay.index', ['month' => $selectedMonth])
+                ->with('success', "Uploaded OT records for {$savedCount} employees for {$formattedMonth}.");
+        } catch (\Throwable $e) {
+            Log::error('Twellium OT upload failed', ['error' => $e->getMessage()]);
+            return redirect()->route('twelliumpay.index', ['month' => $selectedMonth])
+                ->with('error', 'Failed to process OT file: ' . $e->getMessage());
+        }
+    }
+
+    public function downloadOtTemplate()
+    {
+        $spreadsheet = new Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('Twellium OT');
+
+        $headers = [
+            '#',
+            'STAFF ID',
+            'STAFF',
+            'ID',
+            'BAS. SAL.',
+            'RATE',
+            'DESIG.',
+            'TOT. WORKDAY OT (1.50)',
+            'WORKDAY OT AMNT.',
+            'TOT. OFFDAY & HOLIDAY OT (2.00)',
+            'OFFDAY & HOLIDAY OT AMNT.',
+            'TOTAL SPECIAL DAY OT',
+            'SPECIAL DAY OT AMNT.',
+            'TOT. OT',
+            'TOT. OT AMT.',
+        ];
+
+        $sheet->fromArray($headers, null, 'A1');
+
+        $sampleRow = [
+            1,
+            'SBPTWLM2214',
+            'PATRICK OSEI OWUSU',
+            1051,
+            2029.06,
+            11.5288,
+            'HR AUDIT ASSISTANT',
+            78.51,
+            1357.69,
+            57.13,
+            1317.28,
+            0.00,
+            0.00,
+            136.04,
+            2674.97,
+        ];
+
+        $sheet->fromArray($sampleRow, null, 'A2');
+
+        $sheet->getParent()->getDefaultStyle()->getFont()->setName('Calibri')->setSize(11);
+        $headerStyle = $sheet->getStyle('A1:O1');
+        $headerStyle->getFont()->setBold(true);
+        $headerStyle->getFill()
+            ->setFillType(Fill::FILL_SOLID)
+            ->getStartColor()->setARGB('FDE68A');
+
+        for ($col = 1; $col <= count($headers); $col++) {
+            $colLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($col);
+            $sheet->getColumnDimension($colLetter)->setAutoSize(true);
+        }
+
+        $writer = new Xlsx($spreadsheet);
+        $fileName = 'twellium_ot_template.xlsx';
 
         return response()->streamDownload(function () use ($writer) {
             if (ob_get_level() > 0) {

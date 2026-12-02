@@ -296,7 +296,14 @@ export function AppSidebar() {
         items.push({ title: 'Payslips', icon: Receipt, children: payslipItems });
       }
       if (can('view gra')) {
-        items.push({ title: 'GRA', icon: FileSpreadsheet, children: graItems });
+        items.push({
+          title: 'GRA',
+          icon: FileSpreadsheet,
+          children: [
+            { title: '★ GRA PAYE Portal', href: '/paye-portal' },
+            ...graItems,
+          ],
+        });
       }
     } else if (can('view payroll') || can('manage payroll columns') || isHrManager) {
       items.push({

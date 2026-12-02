@@ -124,36 +124,73 @@
         <td></td>
     </tr>
     @php
-        $weekdayAmt = (float)($payslip->weekday_overtime_amount ?? $payslip->weekday_overtime_amt ?? $payslip->normalovertime ?? 0);
-        $weekdayHrs = $payslip->weekday_overtime_hours ?? $payslip->weekday_hours ?? $payslip->weekdaysOT ?? 0;
-        $offdayAmt = (float)($payslip->offday_holiday_overtime_total ?? $payslip->saturday_overtime_amt ?? $payslip->saturdayovertime ?? 0);
-        $offdayHrs = $payslip->offday_holiday_overtime_hours ?? $payslip->saturday_hours ?? $payslip->weekendOT ?? 0;
-        $specialAmt = (float)($payslip->special_day_overtime_amount ?? $payslip->sunday_holiday_overtime_amt ?? $payslip->holidayotamt ?? 0);
-        $specialHrs = $payslip->special_day_overtime_hours ?? $payslip->num_sundays_holidays ?? $payslip->holiday ?? 0;
-        $totalOvertime = (float)($payslip->total_overtime_amount ?? $payslip->total_overtime_amt ?? $payslip->overtime ?? ($weekdayAmt + $offdayAmt + $specialAmt));
+        $otRecord = null;
+        try {
+            if (\Illuminate\Support\Facades\Schema::hasTable('twellium_overtimes')) {
+                $otMonthYm = \Carbon\Carbon::parse($formattedMonth)->format('Y-m');
+                $empStaffIdOt = trim((string)($payslip->employ ?? $payslip->staffid ?? $payslip->staffida ?? $payslip->staff_id ?? $payslip->id ?? ''));
+                if ($empStaffIdOt !== '') {
+                    $otRecord = \App\Models\TwelliumOvertime::where('month', $otMonthYm)
+                        ->whereRaw('TRIM(LOWER(staff_id)) = ?', [strtolower($empStaffIdOt)])
+                        ->first();
+                }
+            }
+        } catch (\Throwable $e) {
+            $otRecord = null;
+        }
+
+        if ($otRecord) {
+            $weekdayAmt = (float) $otRecord->workday_ot_amount;
+            $weekdayHrs = $otRecord->workday_ot_hours;
+            $offdayAmt  = (float) $otRecord->offday_holiday_ot_amount;
+            $offdayHrs  = $otRecord->offday_holiday_ot_hours;
+            $specialAmt = (float) $otRecord->special_day_ot_amount;
+            $specialHrs = $otRecord->special_day_ot_hours;
+            $totalOvertime = (float) $otRecord->total_ot_amount;
+        } else {
+            $weekdayAmt = (float)($payslip->weekday_overtime_amount ?? $payslip->weekday_overtime_amt ?? $payslip->normalovertime ?? 0);
+            $weekdayHrs = $payslip->weekday_overtime_hours ?? $payslip->weekday_hours ?? $payslip->weekdaysOT ?? 0;
+            $offdayAmt = (float)($payslip->offday_holiday_overtime_total ?? $payslip->saturday_overtime_amt ?? $payslip->saturdayovertime ?? 0);
+            $offdayHrs = $payslip->offday_holiday_overtime_hours ?? $payslip->saturday_hours ?? $payslip->weekendOT ?? 0;
+            $specialAmt = (float)($payslip->special_day_overtime_amount ?? $payslip->sunday_holiday_overtime_amt ?? $payslip->holidayotamt ?? 0);
+            $specialHrs = $payslip->special_day_overtime_hours ?? $payslip->num_sundays_holidays ?? $payslip->holiday ?? 0;
+            $totalOvertime = (float)($payslip->total_overtime_amount ?? $payslip->total_overtime_amt ?? $payslip->overtime ?? ($weekdayAmt + $offdayAmt + $specialAmt));
+        }
+
+        $otCols = collect(\App\Models\TwelliumOvertime::getOtColumnsWithOverrides())->keyBy('column_name');
+        $weekdayLabel = $otCols['workday_ot_amount']['display_label'] ?? 'Weekday Overtime';
+        $offdayLabel  = $otCols['offday_holiday_ot_amount']['display_label'] ?? 'Offday/Holiday Overtime';
+        $specialLabel = $otCols['special_day_ot_amount']['display_label'] ?? 'Special Day Overtime';
+
         $hasBreakdown = ($weekdayAmt > 0 || $offdayAmt > 0 || $specialAmt > 0 || (float)$weekdayHrs > 0 || (float)$offdayHrs > 0 || (float)$specialHrs > 0);
         $effectiveOvertimeForTotal = $hasBreakdown ? ($weekdayAmt + $offdayAmt + $specialAmt) : $totalOvertime;
     @endphp
 
     @if($hasBreakdown || $totalOvertime <= 0)
+    @if($otCols['workday_ot_amount']['show_in_payslip'] ?? true)
     <tr>
-        <td colspan="2">Weekday Overtime</td>
+        <td colspan="2">{{ $weekdayLabel }}</td>
         <td style="text-align: right;">{{ (float)($weekdayHrs ?? 0) > 0 ? $weekdayHrs : (!empty($payslip->weekday_ot_description) ? $payslip->weekday_ot_description : '') }}</td>
         <td style="text-align: center;">{{ number_format($weekdayAmt, 2) }}</td>
         <td></td>
     </tr>
+    @endif
+    @if($otCols['offday_holiday_ot_amount']['show_in_payslip'] ?? true)
     <tr>
-        <td colspan="2">Offday/Holiday Overtime</td>
+        <td colspan="2">{{ $offdayLabel }}</td>
         <td style="text-align: right;">{{ (float)($offdayHrs ?? 0) > 0 ? $offdayHrs : (!empty($payslip->offday_ot_description) ? $payslip->offday_ot_description : '') }}</td>
         <td style="text-align: center;">{{ number_format($offdayAmt, 2) }}</td>
         <td></td>
     </tr>
+    @endif
+    @if($otCols['special_day_ot_amount']['show_in_payslip'] ?? true)
     <tr>
-        <td colspan="2">Special Day Overtime</td>
+        <td colspan="2">{{ $specialLabel }}</td>
         <td style="text-align: right;">{{ (float)($specialHrs ?? 0) > 0 ? $specialHrs : (!empty($payslip->special_ot_description) ? $payslip->special_ot_description : '') }}</td>
         <td style="text-align: center;">{{ number_format($specialAmt, 2) }}</td>
         <td></td>
     </tr>
+    @endif
     @else
     <tr>
         <td colspan="2">Total Overtime</td>

@@ -1,7 +1,7 @@
 import { Head, router, Link } from "@inertiajs/react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Download, Upload } from "lucide-react";
+import { Download, Upload, Clock } from "lucide-react";
 import AppLayout from "@/layouts/app-layout";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -36,6 +36,7 @@ interface Props {
  selectedMonth: string;
  formattedMonth: string;
  totalRecords: number;
+ otCount?: number;
  searchCount: number | null;
  flash?: {
  success?: string;
@@ -47,8 +48,9 @@ const breadcrumbs = [
  { title: "Twellium", href: "/twelliumpay" },
 ];
 
-export default function TwelliumPay({ records, selectedMonth, formattedMonth, totalRecords, searchCount, flash }: Props) {
+export default function TwelliumPay({ records, selectedMonth, formattedMonth, totalRecords, otCount = 0, searchCount, flash }: Props) {
  const [isBulkUploadOpen, setIsBulkUploadOpen] = useState(false);
+ const [isOtUploadOpen, setIsOtUploadOpen] = useState(false);
  const [showToast, setShowToast] = useState(false);
  const [toastMessage, setToastMessage] = useState("");
  const [toastType, setToastType] = useState<"success" | "error">("success");
@@ -56,6 +58,18 @@ export default function TwelliumPay({ records, selectedMonth, formattedMonth, to
  const [sort, setSort] = useState("employ:asc");
 
  const { data, setData, post, processing, errors, reset } = useForm({
+ month: selectedMonth,
+ file: null as File | null,
+ });
+
+ const {
+ data: otData,
+ setData: setOtData,
+ post: postOt,
+ processing: otProcessing,
+ errors: otErrors,
+ reset: resetOt,
+ } = useForm({
  month: selectedMonth,
  file: null as File | null,
  });
@@ -100,6 +114,7 @@ export default function TwelliumPay({ records, selectedMonth, formattedMonth, to
 
  const handleMonthChange = (e: React.ChangeEvent<HTMLInputElement>) => {
  setData("month", e.target.value);
+ setOtData("month", e.target.value);
  const [sortColumn, sortOrder] = sort.split(':');
  router.get(
  route('twelliumpay.index'),
@@ -131,6 +146,15 @@ export default function TwelliumPay({ records, selectedMonth, formattedMonth, to
  document.body.removeChild(link);
  };
 
+ const handleDownloadOtTemplate = () => {
+ const link = document.createElement("a");
+ link.href = route("twelliumpay.download-ot-template");
+ link.download = "twellium_ot_template.xlsx";
+ document.body.appendChild(link);
+ link.click();
+ document.body.removeChild(link);
+ };
+
  const handleBulkUpload = (e: React.FormEvent<HTMLFormElement>) => {
  e.preventDefault();
  if (data.file) {
@@ -140,6 +164,20 @@ export default function TwelliumPay({ records, selectedMonth, formattedMonth, to
  onSuccess: () => {
  setIsBulkUploadOpen(false);
  reset();
+ },
+ });
+ }
+ };
+
+ const handleOtUpload = (e: React.FormEvent<HTMLFormElement>) => {
+ e.preventDefault();
+ if (otData.file) {
+ postOt(route("twelliumpay.upload-ot"), {
+ forceFormData: true,
+ preserveState: true,
+ onSuccess: () => {
+ setIsOtUploadOpen(false);
+ resetOt();
  },
  });
  }
@@ -260,6 +298,10 @@ const handleExport = async () => {
  <Download className="h-4 w-4 mr-2" />
  Download Template
  </Button>
+ <Button onClick={handleDownloadOtTemplate} variant="outline" className="w-full sm:w-auto border-amber-500 text-amber-700 hover:bg-amber-50">
+ <Download className="h-4 w-4 mr-2" />
+ Download OT Template
+ </Button>
  <Dialog
  open={isBulkUploadOpen}
  onOpenChange={(open) => {
@@ -296,6 +338,67 @@ const handleExport = async () => {
  <DialogFooter className="flex flex-col sm:flex-row sm:justify-end gap-2">
  <Button type="submit" disabled={processing || !data.file}>
  Upload
+ </Button>
+ </DialogFooter>
+ </form>
+ </DialogContent>
+ </Dialog>
+ <Dialog
+ open={isOtUploadOpen}
+ onOpenChange={(open) => {
+ setIsOtUploadOpen(open);
+ if (open) setOtData("month", data.month);
+ if (!open) resetOt();
+ }}
+ >
+ <DialogTrigger asChild>
+ <Button className="w-full sm:w-auto bg-amber-600 hover:bg-amber-700 text-white">
+ <Clock className="h-4 w-4 mr-2" />
+ Upload OT {otCount > 0 ? `(${otCount})` : ""}
+ </Button>
+ </DialogTrigger>
+ <DialogContent className="p-4 sm:max-w-md w-full">
+ <DialogHeader>
+ <DialogTitle>Upload Twellium Overtime (OT) — {formattedMonth}</DialogTitle>
+ </DialogHeader>
+ <form onSubmit={handleOtUpload}>
+ <div className="grid gap-4 py-4">
+ <div className="grid gap-2">
+ <Label htmlFor="ot-month">Month</Label>
+ <Input
+ id="ot-month"
+ type="month"
+ value={otData.month}
+ onChange={(e) => setOtData("month", e.target.value)}
+ required
+ />
+ </div>
+ <div className="grid gap-2">
+ <div className="flex items-center justify-between">
+ <Label htmlFor="ot-file">Upload OT Excel / CSV File</Label>
+ <Button type="button" variant="link" size="sm" className="h-auto p-0 text-amber-700" onClick={handleDownloadOtTemplate}>
+ <Download className="h-3.5 w-3.5 mr-1" />
+ Download OT Template
+ </Button>
+ </div>
+ <Input
+ id="ot-file"
+ type="file"
+ accept=".xlsx,.xls,.csv,.ods"
+ onChange={(e) => {
+ const file = e.target.files?.[0];
+ if (file) setOtData("file", file);
+ }}
+ />
+ <p className="text-xs text-muted-foreground">
+ Columns: STAFF ID, STAFF, TOT. WORKDAY OT (1.50), WORKDAY OT AMNT., TOT. OFFDAY &amp; HOLIDAY OT (2.00), OFFDAY &amp; HOLIDAY OT AMNT., TOTAL SPECIAL DAY OT, SPECIAL DAY OT AMNT., TOT. OT, TOT. OT AMT.
+ </p>
+ {otErrors.file && <p className="text-red-500 text-sm">{otErrors.file}</p>}
+ </div>
+ </div>
+ <DialogFooter className="flex flex-col sm:flex-row sm:justify-end gap-2">
+ <Button type="submit" disabled={otProcessing || !otData.file}>
+ {otProcessing ? "Uploading..." : "Upload OT"}
  </Button>
  </DialogFooter>
  </form>
