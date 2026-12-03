@@ -187,8 +187,6 @@ public function export(Request $request)
             'Branch Code',
             'Branch',
             'Final Net Pay (GHS)',
-            'Commission Earned',
-            'Commission Tax'
         ];
         $sheet->fromArray($headers, null, 'A1');
 
@@ -202,20 +200,18 @@ public function export(Request $request)
             $sheet->setCellValueExplicit("F{$row}", $r->code ?? '', DataType::TYPE_STRING);
             $sheet->setCellValue("G{$row}", $r->branch ?? '');
             $sheet->setCellValue("H{$row}", $r->net_pay ? number_format((float)$r->net_pay, 2, '.', '') : '');
-            $sheet->setCellValue("I{$row}", $r->commission_earned ? number_format((float)$r->commission_earned, 2, '.', '') : '');
-            $sheet->setCellValue("J{$row}", $r->commission_tax ? number_format((float)$r->commission_tax, 2, '.', '') : '');
             $row++;
         }
 
         // Professional Styling – same as ALL your exports
         $sheet->getParent()->getDefaultStyle()->getFont()->setName('Calibri')->setSize(11);
-        $headerStyle = $sheet->getStyle('A1:J1');
+        $headerStyle = $sheet->getStyle('A1:H1');
         $headerStyle->getFont()->setBold(true);
         $headerStyle->getFill()
             ->setFillType(Fill::FILL_SOLID)
             ->getStartColor()->setARGB('BBDEFE'); // Light blue header
 
-        foreach (range('A', 'J') as $col) {
+        foreach (range('A', 'H') as $col) {
             $sheet->getColumnDimension($col)->setAutoSize(true);
         }
 
