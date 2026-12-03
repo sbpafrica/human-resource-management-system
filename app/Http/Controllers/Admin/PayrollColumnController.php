@@ -94,6 +94,12 @@ class PayrollColumnController extends Controller
         $this->authorizeUser($request);
 
         $clientDb = $request->input('client_dbname', 'shefer');
+        if ($clientDb === 'twellium_ot') {
+            $columns = Schema::hasTable('twellium_overtimes')
+                ? Schema::getColumnListing('twellium_overtimes')
+                : [];
+            return response()->json($columns);
+        }
         $columns = $this->getClientTableColumns($clientDb);
         return response()->json($columns);
     }
@@ -128,7 +134,8 @@ class PayrollColumnController extends Controller
             return redirect()->back()->with('error', "Column '{$colName}' already exists for this client.");
         }
 
-        $client = Client::where('client_dbname', $validated['client_dbname'])->first();
+        $isTwelliumOt = $validated['client_dbname'] === 'twellium_ot';
+        $client = Client::where('client_dbname', $isTwelliumOt ? 'twellium' : $validated['client_dbname'])->first();
 
         $column = PayrollColumn::create([
             'client_id'       => $client?->id,
@@ -142,10 +149,13 @@ class PayrollColumnController extends Controller
             'is_active'       => true,
         ]);
 
-        // Auto-apply column to all existing client tables in database
-        $appliedCount = PayrollColumn::applyToAllClientTables($column);
+        // Auto-apply column to twellium_overtimes or client payroll tables
+        $appliedCount = $isTwelliumOt
+            ? TwelliumOvertime::addColumnToOvertimeTable($column)
+            : PayrollColumn::applyToAllClientTables($column);
 
-        return redirect()->route('admin.payroll-columns.index', ['client' => $validated['client_dbname']])
+        $redirectClient = $isTwelliumOt ? 'twellium' : $validated['client_dbname'];
+        return redirect()->route('admin.payroll-columns.index', ['client' => $redirectClient])
             ->with('success', "Column '{$column->display_label}' ({$colName}) created and added to {$appliedCount} database table(s).");
     }
 
@@ -197,7 +207,8 @@ class PayrollColumnController extends Controller
         // This ensures existing payroll tables (e.g. sheferoctober26) and queries remain 100% stable.
         $column->save();
 
-        return redirect()->route('admin.payroll-columns.index', ['client' => $column->client_dbname])
+        $redirectClient = $column->client_dbname === 'twellium_ot' ? 'twellium' : $column->client_dbname;
+        return redirect()->route('admin.payroll-columns.index', ['client' => $redirectClient])
             ->with('success', "Column '{$column->display_label}' updated. Excel uploads will now recognize new names and preserve old formats securely.");
     }
 
@@ -228,7 +239,8 @@ class PayrollColumnController extends Controller
             // Ignore
         }
 
-        return redirect()->route('admin.payroll-columns.index', ['client' => $clientDb])
+        $redirectClient = $clientDb === 'twellium_ot' ? 'twellium' : $clientDb;
+        return redirect()->route('admin.payroll-columns.index', ['client' => $redirectClient])
             ->with('success', "Column '{$name}' removed from registry. It will not appear on Excel sheets. Database tables remain safe.");
     }
 

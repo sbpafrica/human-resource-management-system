@@ -690,8 +690,9 @@ public function export(Request $request)
                     if (!is_string($cell)) {
                         continue;
                     }
-                    $norm = strtolower(trim(preg_replace('/[\s\xc2\xa0]+/u', ' ', $cell)));
-                    if (str_contains($norm, 'staff id') || str_contains($norm, 'workday ot') || str_contains($norm, 'offday') || str_contains($norm, 'tot. ot')) {
+                    $cleanCell = preg_replace('/^\xEF\xBB\xBF/', '', $cell);
+                    $norm = strtolower(trim(preg_replace('/[\s\xc2\xa0]+/u', ' ', $cleanCell)));
+                    if (str_contains($norm, 'staff id') || str_contains($norm, 'staffid') || str_contains($norm, 'workday ot') || str_contains($norm, 'offday') || str_contains($norm, 'tot. ot')) {
                         $matches++;
                     }
                 }
@@ -721,8 +722,9 @@ public function export(Request $request)
 
             $colMap = [];
             foreach ($headerRow as $idx => $h) {
-                $norm = strtolower(trim(preg_replace('/[\s\xc2\xa0]+/u', ' ', (string) $h)));
-                if ($norm === '') {
+                $cleanH = preg_replace('/^\xEF\xBB\xBF/', '', (string) $h);
+                $norm = strtolower(trim(preg_replace('/[\s\xc2\xa0]+/u', ' ', $cleanH)));
+                if ($norm === '' || $norm === '#' || $norm === 'no' || $norm === 'no.' || $norm === 's/n') {
                     continue;
                 }
 
@@ -808,7 +810,7 @@ public function export(Request $request)
                 $totHrs     = isset($colMap['total_ot_hours']) ? $parseNum($r[$colMap['total_ot_hours']] ?? 0) : ($workdayHrs + $offdayHrs + $specialHrs);
                 $totAmt     = isset($colMap['total_ot_amount']) ? $parseNum($r[$colMap['total_ot_amount']] ?? 0) : ($workdayAmt + $offdayAmt + $specialAmt);
 
-                TwelliumOvertime::updateOrCreate(
+                $otRow = TwelliumOvertime::updateOrCreate(
                     [
                         'month'    => $selectedMonth,
                         'staff_id' => $staffId,
@@ -830,6 +832,21 @@ public function export(Request $request)
                         'uploaded_by'             => $request->user()?->id,
                     ]
                 );
+
+                // Persist any custom OT columns added via Manage Payroll Columns
+                $customOtUpdates = [];
+                foreach (TwelliumOvertime::getCustomOtColumns() as $cOt) {
+                    $cKey = $cOt->column_name;
+                    if (isset($colMap[$cKey]) && Schema::hasColumn('twellium_overtimes', $cKey)) {
+                        $rawVal = $r[$colMap[$cKey]] ?? null;
+                        $customOtUpdates[$cKey] = (str_contains($cOt->data_type, 'varchar') || $cOt->data_type === 'text' || $cOt->data_type === 'date')
+                            ? ($rawVal !== null ? trim((string) $rawVal) : null)
+                            : $parseNum($rawVal);
+                    }
+                }
+                if (!empty($customOtUpdates)) {
+                    DB::table('twellium_overtimes')->where('id', $otRow->id)->update($customOtUpdates);
+                }
                 $savedCount++;
             }
 
@@ -848,8 +865,9 @@ public function export(Request $request)
         $sheet = $spreadsheet->getActiveSheet();
         $sheet->setTitle('Twellium OT');
 
+        $customOtCols = TwelliumOvertime::getCustomOtColumns();
+
         $headers = [
-            '#',
             'STAFF ID',
             'STAFF',
             'ID',
@@ -865,11 +883,13 @@ public function export(Request $request)
             'TOT. OT',
             'TOT. OT AMT.',
         ];
+        foreach ($customOtCols as $cOt) {
+            $headers[] = $cOt->display_label;
+        }
 
         $sheet->fromArray($headers, null, 'A1');
 
         $sampleRow = [
-            1,
             'SBPTWLM2214',
             'PATRICK OSEI OWUSU',
             1051,
@@ -885,11 +905,15 @@ public function export(Request $request)
             136.04,
             2674.97,
         ];
+        foreach ($customOtCols as $cOt) {
+            $sampleRow[] = str_contains($cOt->data_type, 'varchar') ? '' : 0.00;
+        }
 
         $sheet->fromArray($sampleRow, null, 'A2');
 
         $sheet->getParent()->getDefaultStyle()->getFont()->setName('Calibri')->setSize(11);
-        $headerStyle = $sheet->getStyle('A1:O1');
+        $lastColLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(count($headers));
+        $headerStyle = $sheet->getStyle("A1:{$lastColLetter}1");
         $headerStyle->getFont()->setBold(true);
         $headerStyle->getFill()
             ->setFillType(Fill::FILL_SOLID)
@@ -949,8 +973,9 @@ public function export(Request $request)
         $sheet = $spreadsheet->getActiveSheet();
         $sheet->setTitle('Twellium OT');
 
+        $customOtCols = TwelliumOvertime::getCustomOtColumns();
+
         $headers = [
-            '#',
             'STAFF ID',
             'STAFF',
             'ID',
@@ -966,6 +991,9 @@ public function export(Request $request)
             'TOT. OT',
             'TOT. OT AMT.',
         ];
+        foreach ($customOtCols as $cOt) {
+            $headers[] = $cOt->display_label;
+        }
         $sheet->fromArray($headers, null, 'A1');
 
         $rowNum = 2;
@@ -974,9 +1002,8 @@ public function export(Request $request)
         $sumSpecial = 0.0;
         $sumTotal = 0.0;
 
-        foreach ($rows as $idx => $rec) {
-            $sheet->fromArray([
-                $idx + 1,
+        foreach ($rows as $rec) {
+            $rowData = [
                 $rec->staff_id,
                 $rec->staff_name ?? '',
                 $rec->clock_id ?? '',
@@ -991,7 +1018,13 @@ public function export(Request $request)
                 (float) $rec->special_day_ot_amount,
                 (float) $rec->total_ot_hours,
                 (float) $rec->total_ot_amount,
-            ], null, "A{$rowNum}");
+            ];
+            foreach ($customOtCols as $cOt) {
+                $colKey = $cOt->column_name;
+                $val = $rec->{$colKey} ?? (str_contains($cOt->data_type, 'varchar') ? '' : 0);
+                $rowData[] = str_contains($cOt->data_type, 'varchar') ? $val : (float) $val;
+            }
+            $sheet->fromArray($rowData, null, "A{$rowNum}");
 
             $sumWorkday += (float) $rec->workday_ot_amount;
             $sumOffday  += (float) $rec->offday_holiday_ot_amount;
@@ -1000,23 +1033,24 @@ public function export(Request $request)
             $rowNum++;
         }
 
-        // Totals row
+        // Totals row (without # column, amounts are H, J, L, N)
+        $lastColLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex(count($headers));
         $sheet->setCellValue("A{$rowNum}", 'Totals');
-        $sheet->setCellValue("I{$rowNum}", round($sumWorkday, 2));
-        $sheet->setCellValue("K{$rowNum}", round($sumOffday, 2));
-        $sheet->setCellValue("M{$rowNum}", round($sumSpecial, 2));
-        $sheet->setCellValue("O{$rowNum}", round($sumTotal, 2));
-        $sheet->getStyle("A{$rowNum}:O{$rowNum}")->getFont()->setBold(true);
+        $sheet->setCellValue("H{$rowNum}", round($sumWorkday, 2));
+        $sheet->setCellValue("J{$rowNum}", round($sumOffday, 2));
+        $sheet->setCellValue("L{$rowNum}", round($sumSpecial, 2));
+        $sheet->setCellValue("N{$rowNum}", round($sumTotal, 2));
+        $sheet->getStyle("A{$rowNum}:{$lastColLetter}{$rowNum}")->getFont()->setBold(true);
 
         $sheet->getParent()->getDefaultStyle()->getFont()->setName('Calibri')->setSize(11);
-        $headerStyle = $sheet->getStyle('A1:O1');
+        $headerStyle = $sheet->getStyle("A1:{$lastColLetter}1");
         $headerStyle->getFont()->setBold(true);
         $headerStyle->getFill()
             ->setFillType(Fill::FILL_SOLID)
             ->getStartColor()->setARGB('FDE68A');
 
-        $sheet->getStyle("E2:E{$rowNum}")->getNumberFormat()->setFormatCode('#,##0.00');
-        $sheet->getStyle("H2:O{$rowNum}")->getNumberFormat()->setFormatCode('#,##0.00');
+        $sheet->getStyle("D2:D{$rowNum}")->getNumberFormat()->setFormatCode('#,##0.00');
+        $sheet->getStyle("G2:N{$rowNum}")->getNumberFormat()->setFormatCode('#,##0.00');
 
         for ($col = 1; $col <= count($headers); $col++) {
             $colLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($col);

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 class TwelliumOvertime extends Model
@@ -193,6 +194,62 @@ class TwelliumOvertime extends Model
             ];
         }
 
+        // Also append custom OT columns added via Manage Payroll Columns
+        foreach (self::getCustomOtColumns() as $custom) {
+            $result[] = [
+                'id'              => $custom->id,
+                'client_dbname'   => 'twellium_ot',
+                'is_custom'       => true,
+                'column_name'     => $custom->column_name,
+                'display_label'   => $custom->display_label,
+                'default_label'   => $custom->display_label,
+                'header_aliases'  => $custom->header_aliases,
+                'default_aliases' => $custom->header_aliases ?? $custom->display_label,
+                'data_type'       => $custom->data_type,
+                'show_in_payslip' => (bool) $custom->show_in_payslip,
+                'payslip_section' => $custom->payslip_section,
+                'description'     => 'Custom OT column',
+                'has_override'    => false,
+                'locked'          => false,
+                'is_active'       => (bool) $custom->is_active,
+                'is_deleted'      => false,
+            ];
+        }
+
         return $result;
+    }
+
+    public static function getCustomOtColumns()
+    {
+        if (!Schema::hasTable('payroll_columns')) {
+            return collect();
+        }
+
+        return PayrollColumn::where('client_dbname', 'twellium_ot')
+            ->where('is_custom', true)
+            ->where('is_active', true)
+            ->orderBy('id')
+            ->get();
+    }
+
+    public static function addColumnToOvertimeTable(PayrollColumn $column): int
+    {
+        if (!Schema::hasTable('twellium_overtimes')) {
+            return 0;
+        }
+        $colName = $column->column_name;
+        if (Schema::hasColumn('twellium_overtimes', $colName)) {
+            return 0;
+        }
+        $sqlType = match ($column->data_type) {
+            'decimal(10,2)', 'decimal(12,2)' => 'DECIMAL(12,2) NULL DEFAULT 0.00',
+            'integer'                        => 'INT NULL DEFAULT 0',
+            'varchar(255)', 'varchar(100)'   => 'VARCHAR(255) NULL',
+            'text'                           => 'TEXT NULL',
+            'date'                           => 'DATE NULL',
+            default                          => 'DECIMAL(12,2) NULL DEFAULT 0.00',
+        };
+        DB::statement("ALTER TABLE `twellium_overtimes` ADD COLUMN `{$colName}` {$sqlType}");
+        return 1;
     }
 }

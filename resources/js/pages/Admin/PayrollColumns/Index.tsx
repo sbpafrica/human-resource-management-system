@@ -292,7 +292,7 @@ export default function PayrollColumnsIndex({
     setPositionAfter('END');
     setShowInPayslip(true);
     setPayslipSection('earnings');
-    setTargetClient(selectedClient || 'all');
+    setTargetClient(selectedClient === 'twellium' && activeTab === 'twellium_ot' ? 'twellium_ot' : (selectedClient || 'all'));
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -608,6 +608,11 @@ export default function PayrollColumnsIndex({
                             {c.client_name || c.short_name} {c.client_dbname !== 'all' ? `(${c.client_dbname})` : ''}
                           </SelectItem>
                         ))}
+                        {clients.some((c) => c.client_dbname === 'twellium') && (
+                          <SelectItem value="twellium_ot">
+                            Twellium GH — Overtime (OT) (twellium_ot)
+                          </SelectItem>
+                        )}
                       </SelectContent>
                     </Select>
                     <p className="text-xs text-muted-foreground flex items-center gap-1.5 mt-1">
@@ -1382,13 +1387,30 @@ export default function PayrollColumnsIndex({
         {activeTab === 'twellium_ot' && selectedClient === 'twellium' && (
           <Card>
             <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Clock className="w-5 h-5 text-amber-600" />
-                Twellium Overtime (OT) Columns
-              </CardTitle>
-              <CardDescription>
-                Edit display labels, Excel header aliases, and payslip visibility for Twellium&apos;s separate OT upload sheet (<code className="text-xs">twellium_overtimes</code>).
-              </CardDescription>
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                  <CardTitle className="flex items-center gap-2">
+                    <Clock className="w-5 h-5 text-amber-600" />
+                    Twellium Overtime (OT) Columns
+                  </CardTitle>
+                  <CardDescription>
+                    Edit display labels, Excel header aliases, payslip visibility, or add new OT columns for Twellium&apos;s separate OT upload sheet (<code className="text-xs">twellium_overtimes</code>).
+                  </CardDescription>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="bg-amber-600 hover:bg-amber-700 text-white shrink-0"
+                  onClick={() => {
+                    resetForm();
+                    handleTargetClientChange('twellium_ot');
+                    setIsDialogOpen(true);
+                  }}
+                >
+                  <Plus className="w-4 h-4 mr-1.5" />
+                  Add OT Column
+                </Button>
+              </div>
             </CardHeader>
             <CardContent>
               <div className="overflow-x-auto">
@@ -1436,7 +1458,11 @@ export default function PayrollColumnsIndex({
                             )}
                           </TableCell>
                           <TableCell>
-                            {col.has_override ? (
+                            {col.is_custom ? (
+                              <Badge variant="default" className="bg-purple-600 text-xs">
+                                Custom OT
+                              </Badge>
+                            ) : col.has_override ? (
                               <Badge variant="outline" className="text-blue-600 border-blue-300 text-xs">
                                 Overridden
                               </Badge>
@@ -1449,6 +1475,28 @@ export default function PayrollColumnsIndex({
                               <div className="flex items-center justify-end gap-1 text-xs text-amber-700 font-medium">
                                 <ShieldCheck className="w-4 h-4 text-amber-600" />
                                 <span>Protected ID</span>
+                              </div>
+                            ) : col.is_custom && col.id ? (
+                              <div className="flex items-center justify-end gap-1">
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => handleOpenEdit(col as any)}
+                                  className="text-blue-600 hover:text-blue-700 hover:bg-blue-50"
+                                  title="Edit custom OT column"
+                                >
+                                  <Pencil className="w-4 h-4 mr-1" />
+                                  <span>Edit</span>
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => handleDeleteColumn(col as any)}
+                                  className="text-red-600 hover:text-red-700 hover:bg-red-50"
+                                  title="Delete custom OT column"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </Button>
                               </div>
                             ) : (
                               <div className="flex items-center justify-end gap-1">

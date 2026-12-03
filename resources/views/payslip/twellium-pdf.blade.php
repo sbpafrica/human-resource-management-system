@@ -191,6 +191,26 @@
         <td></td>
     </tr>
     @endif
+    @if($otRecord)
+        @foreach(\App\Models\TwelliumOvertime::getCustomOtColumns() as $cOt)
+            @if($cOt->show_in_payslip)
+                @php $cOtVal = $otRecord->{$cOt->column_name} ?? 0; @endphp
+                @if((float)$cOtVal != 0 || (!is_numeric($cOtVal) && !empty($cOtVal)))
+                <tr>
+                    <td colspan="2">{{ $cOt->display_label }}</td>
+                    <td></td>
+                    @if($cOt->payslip_section === 'deductions')
+                        <td></td>
+                        <td style="text-align: center;">{{ is_numeric($cOtVal) ? number_format((float)$cOtVal, 2) : $cOtVal }}</td>
+                    @else
+                        <td style="text-align: center;">{{ is_numeric($cOtVal) ? number_format((float)$cOtVal, 2) : $cOtVal }}</td>
+                        <td></td>
+                    @endif
+                </tr>
+                @endif
+            @endif
+        @endforeach
+    @endif
     @else
     <tr>
         <td colspan="2">Total Overtime</td>
