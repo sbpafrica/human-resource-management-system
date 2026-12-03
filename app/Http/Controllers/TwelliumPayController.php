@@ -796,9 +796,18 @@ public function export(Request $request)
                     continue;
                 }
 
-                $staffId = trim((string) ($r[$colMap['staff_id']] ?? ''));
+                $staffId = mb_substr(trim((string) ($r[$colMap['staff_id']] ?? '')), 0, 64);
                 if ($staffId === '' || strtolower($staffId) === 'totals' || strtolower($staffId) === 'total') {
                     continue;
+                }
+
+                $rawDesig = isset($colMap['designation']) ? trim((string) ($r[$colMap['designation']] ?? '')) : null;
+                if ($rawDesig !== null && $rawDesig !== '') {
+                    // If PDF-to-Excel merged header text into designation (e.g. "PAINTER\nTOT. WORKDAY ..."), keep only the actual designation
+                    $lines = preg_split('/\r\n|\r|\n/', $rawDesig);
+                    $rawDesig = trim((string) ($lines[0] ?? $rawDesig));
+                    $rawDesig = preg_replace('/\s+(?:TOT\.?\s*WORKDAY|OFFDAY\s*&|SPECIAL\s+DAY\s+OT|DESIG\.?\s*OT).*$/i', '', $rawDesig);
+                    $rawDesig = mb_substr(trim((string) $rawDesig), 0, 150);
                 }
 
                 $workdayHrs = isset($colMap['workday_ot_hours']) ? $parseNum($r[$colMap['workday_ot_hours']] ?? 0) : 0.0;
@@ -816,11 +825,11 @@ public function export(Request $request)
                         'staff_id' => $staffId,
                     ],
                     [
-                        'staff_name'              => isset($colMap['staff_name']) ? trim((string) ($r[$colMap['staff_name']] ?? '')) : null,
-                        'clock_id'                => isset($colMap['clock_id']) ? trim((string) ($r[$colMap['clock_id']] ?? '')) : null,
+                        'staff_name'              => isset($colMap['staff_name']) ? mb_substr(trim((string) ($r[$colMap['staff_name']] ?? '')), 0, 150) : null,
+                        'clock_id'                => isset($colMap['clock_id']) ? mb_substr(trim((string) ($r[$colMap['clock_id']] ?? '')), 0, 64) : null,
                         'basic_salary'            => isset($colMap['basic_salary']) ? $parseNum($r[$colMap['basic_salary']] ?? 0) : 0.0,
                         'rate'                    => isset($colMap['rate']) ? $parseNum($r[$colMap['rate']] ?? 0) : 0.0,
-                        'designation'             => isset($colMap['designation']) ? trim((string) ($r[$colMap['designation']] ?? '')) : null,
+                        'designation'             => $rawDesig,
                         'workday_ot_hours'        => $workdayHrs,
                         'workday_ot_amount'       => $workdayAmt,
                         'offday_holiday_ot_hours' => $offdayHrs,
