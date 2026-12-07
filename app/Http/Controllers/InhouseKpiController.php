@@ -95,20 +95,25 @@ class InhouseKpiController extends Controller
         $user = $request->user();
 
         if (!$user) {
-            $scorecardsQuery = KpiScorecard::whereIn('status', ['published', 'approved'])
-                ->orderByDesc('review_month')
+            $scorecardsQuery = KpiScorecard::orderByDesc('review_month')
                 ->orderBy('employee_name');
 
             if ($staffId = trim((string) $request->input('staff_id', ''))) {
                 $scorecardsQuery->whereRaw('TRIM(LOWER(staff_id)) = ?', [strtolower($staffId)]);
             }
-            if ($month = trim((string) $request->input('month', ''))) {
+            if ($month = trim((string) ($request->input('month') ?: $request->input('review_month') ?: ''))) {
                 $scorecardsQuery->where('review_month', $month);
             }
 
             $scorecards = $scorecardsQuery->get();
 
-            if ($request->wantsJson()) {
+            $wantsJson = !$request->header('X-Inertia') && (
+                $request->wantsJson()
+                || $request->query('format') === 'json'
+                || !$request->acceptsHtml()
+            );
+
+            if ($wantsJson) {
                 return response()->json([
                     'scorecards' => $scorecards->map(fn ($sc) => array_merge($sc->toArray(), [
                         'pdf_url'    => url("/inhouse-kpi/scorecards/{$sc->id}/pdf"),
