@@ -234,7 +234,8 @@ class EmployeePinController extends Controller
     {
         $phone = DB::table('employeecontact')->where('staffid', $staffId)->value('phone');
         if (empty($phone)) {
-            $phone = DB::table('employees')->where('staff_id', $staffId)->value('phone1');
+            $emp = DB::table('newemployeedata')->where('staffid', $staffId)->select('phone1', 'phone2')->first();
+            $phone = $emp?->phone1 ?: $emp?->phone2;
         }
         return !empty($phone) ? trim((string)$phone) : null;
     }
