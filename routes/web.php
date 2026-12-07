@@ -516,6 +516,7 @@ Route::post('/employeeportal/bulk-archive', [EmployeePortalController::class, 'b
     Route::delete('/employeepincode/{staffid}', [EmployeePinController::class, 'destroy'])->name('employeepincode.destroy');
     Route::post('/employeepincode/bulk-destroy', [EmployeePinController::class, 'bulkDestroy'])->name('employeepincode.bulk-destroy');
     Route::post('/employeepincode/bulk-upload', [EmployeePinController::class, 'bulkUpload'])->name('employeepincode.bulk-upload');
+    Route::post('/employeepincode/resend-inhouse', [EmployeePinController::class, 'resendInhouse'])->name('employeepincode.resend-inhouse');
     Route::get('/employeepincode/export', [EmployeePinController::class, 'export'])->name('employeepincode.export');
     Route::get('/employeepincode/download-template', [EmployeePinController::class, 'downloadTemplate'])->name('employeepincode.download-template');
 

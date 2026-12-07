@@ -61,6 +61,7 @@ export default function EmployeePinIndex({
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
   const [isBulkDeleteOpen, setIsBulkDeleteOpen] = useState(false);
   const [isBulkUploadOpen, setIsBulkUploadOpen] = useState(false);
+  const [isResendInhouseOpen, setIsResendInhouseOpen] = useState(false);
 
   const [selectedStaffId, setSelectedStaffId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -100,6 +101,17 @@ export default function EmployeePinIndex({
   const bulkUploadForm = useForm({
     file: null as File | null,
   });
+
+  // Resend Inhouse PINs Form
+  const resendInhouseForm = useForm({});
+
+  const handleResendInhouseConfirm = () => {
+    resendInhouseForm.post(route("employeepincode.resend-inhouse"), {
+      onSuccess: () => {
+        setIsResendInhouseOpen(false);
+      },
+    });
+  };
 
   // Search Debounce
   const debouncedSearch = useCallback(
@@ -284,6 +296,15 @@ export default function EmployeePinIndex({
               <Button onClick={handleExport} variant="outline">
                 <Download className="mr-2 h-4 w-4" />
                 Export
+              </Button>
+
+              <Button
+                onClick={() => setIsResendInhouseOpen(true)}
+                variant="outline"
+                className="border-emerald-600 text-emerald-700 hover:bg-emerald-50"
+              >
+                <Send className="mr-2 h-4 w-4" />
+                Resend Inhouse PINs
               </Button>
 
               {selectedIds.length > 0 && (
@@ -639,6 +660,33 @@ export default function EmployeePinIndex({
               </Button>
               <Button variant="destructive" onClick={handleBulkDeleteConfirm} disabled={bulkDeleteForm.processing}>
                 {bulkDeleteForm.processing ? "Deleting..." : "Yes, Delete Selected"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        {/* Resend Inhouse PINs Confirmation Modal */}
+        <Dialog open={isResendInhouseOpen} onOpenChange={setIsResendInhouseOpen}>
+          <DialogContent className="sm:max-w-[440px]">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-emerald-700">
+                <Send className="h-5 w-5" />
+                Resend PINs to All Inhouse Staff
+              </DialogTitle>
+            </DialogHeader>
+            <p className="text-sm text-gray-600 py-2">
+              This will send an SMS with their Staff ID, PIN Code, and the inhouse portal link (<strong>https://staff.sbpafrica.group/login</strong>) to every inhouse staff member who has a phone number on file.
+            </p>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setIsResendInhouseOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                onClick={handleResendInhouseConfirm}
+                disabled={resendInhouseForm.processing}
+                className="bg-emerald-600 text-white hover:bg-emerald-700"
+              >
+                {resendInhouseForm.processing ? "Sending..." : "Send to All Inhouse Staff"}
               </Button>
             </DialogFooter>
           </DialogContent>

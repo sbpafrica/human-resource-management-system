@@ -156,7 +156,17 @@ class PinCodeApiController extends BaseApiController
             $formattedPhone = $phone;
         }
 
-        $msgText = "Click on the link below to check your Pay slip\nStaffID: {$staffId}\nPinCode: {$pincode}\nDetails: https://employee.sbpafrica.group";
+        $clientStr = strtolower(trim((string) ($pinRecord->client ?? '')));
+        $staffUpper = strtoupper(trim((string) $staffId));
+        $isInhouse = str_contains($clientStr, 'inhouse')
+            || str_contains($clientStr, 'sbp africa')
+            || str_starts_with($staffUpper, 'SBP/HQ')
+            || str_starts_with($staffUpper, 'SBP/CHQ')
+            || str_starts_with($staffUpper, 'SBPHQ')
+            || str_starts_with($staffUpper, 'INHOUSE');
+        $portalUrl = $isInhouse ? 'https://staff.sbpafrica.group/login' : 'https://employee.sbpafrica.group';
+
+        $msgText = "Click on the link below to check your Pay slip\nStaffID: {$staffId}\nPinCode: {$pincode}\nDetails: {$portalUrl}";
 
         try {
             $response = Http::withoutVerifying()->timeout(15)->withHeaders([

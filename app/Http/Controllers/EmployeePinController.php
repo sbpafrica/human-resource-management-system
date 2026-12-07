@@ -81,6 +81,27 @@ class EmployeePinController extends Controller
         ]);
     }
 
+    private function isInhouseStaff(string $staffId, ?string $client = null): bool
+    {
+        $c = strtolower(trim((string) $client));
+        $s = strtoupper(trim($staffId));
+        return str_contains($c, 'inhouse')
+            || str_contains($c, 'sbp africa')
+            || str_starts_with($s, 'SBP/HQ')
+            || str_starts_with($s, 'SBP/CHQ')
+            || str_starts_with($s, 'SBPHQ')
+            || str_starts_with($s, 'INHOUSE');
+    }
+
+    private function buildPinSmsMessage(string $staffId, string $pincode, ?string $client = null): string
+    {
+        $url = $this->isInhouseStaff($staffId, $client)
+            ? 'https://staff.sbpafrica.group/login'
+            : 'https://employee.sbpafrica.group';
+
+        return "Click on the link below to check your Pay slip\nStaffID: {$staffId}\nPinCode: {$pincode}\nDetails: {$url}";
+    }
+
     public function store(Request $request)
     {
         $rules = [
@@ -121,7 +142,7 @@ class EmployeePinController extends Controller
         // Automatically dispatch SMS if phone number is found
         $phone = $this->resolveEmployeePhone($staffId);
         if ($phone) {
-            $msgText = "Click on the link below to check your Pay slip\nStaffID: {$staffId}\nPinCode: {$pincode}\nDetails: https://employee.sbpafrica.group";
+            $msgText = $this->buildPinSmsMessage($staffId, $pincode, $shop);
             $smsResult = $this->sendSingleSMS($phone, $msgText);
             if ($smsResult['success']) {
                 $msg .= " SMS sent automatically to {$phone}.";
@@ -152,7 +173,7 @@ class EmployeePinController extends Controller
         }
 
         $pincode = $pinRecord->pincode;
-        $msgText = "Click on the link below to check your Pay slip\nStaffID: {$staffId}\nPinCode: {$pincode}\nDetails: https://employee.sbpafrica.group";
+        $msgText = $this->buildPinSmsMessage($staffId, $pincode, $pinRecord->client);
 
         $res = $this->sendSingleSMS($phone, $msgText);
         if ($res['success']) {
@@ -238,6 +259,59 @@ class EmployeePinController extends Controller
             $phone = $emp?->phone1 ?: $emp?->phone2;
         }
         return !empty($phone) ? trim((string)$phone) : null;
+    }
+
+    public function resendInhouse(Request $request)
+    {
+        @set_time_limit(0);
+
+        $inhousePins = EmployeePin::query()
+            ->where(function ($q) {
+                $q->whereRaw('LOWER(client) LIKE ?', ['%inhouse%'])
+                  ->orWhereRaw('LOWER(client) LIKE ?', ['%sbp africa%'])
+                  ->orWhere('staff_id', 'like', 'SBP/HQ%')
+                  ->orWhere('staff_id', 'like', 'SBP/CHQ%')
+                  ->orWhere('staff_id', 'like', 'SBPHQ%')
+                  ->orWhere('staff_id', 'like', 'INHOUSE%');
+            })
+            ->get();
+
+        if ($inhousePins->isEmpty()) {
+            return redirect()->back()->with('error', 'No inhouse staff PIN records found.');
+        }
+
+        $sentCount    = 0;
+        $failedCount  = 0;
+        $noPhoneCount = 0;
+
+        foreach ($inhousePins as $pinRecord) {
+            $staffId = trim((string) ($pinRecord->staff_id ?: $pinRecord->id));
+            $phone   = $this->resolveEmployeePhone($staffId);
+
+            if (!$phone) {
+                $noPhoneCount++;
+                continue;
+            }
+
+            $msgText = $this->buildPinSmsMessage($staffId, (string) $pinRecord->pincode, $pinRecord->client);
+            $res     = $this->sendSingleSMS($phone, $msgText);
+
+            if ($res['success']) {
+                $sentCount++;
+            } else {
+                $failedCount++;
+            }
+        }
+
+        $msg = "Resent inhouse PIN SMS to {$sentCount} staff member(s).";
+        if ($noPhoneCount > 0) {
+            $msg .= " {$noPhoneCount} skipped (no phone number found).";
+        }
+        if ($failedCount > 0) {
+            $msg .= " {$failedCount} failed to send.";
+        }
+
+        return redirect()->back()->with($sentCount > 0 ? 'success' : 'error', $msg);
     }
 
     public function destroy($staffid)
@@ -364,7 +438,7 @@ class EmployeePinController extends Controller
                 // Automatically send SMS if phone contact is found
                 $phone = $this->resolveEmployeePhone($staffid);
                 if ($phone) {
-                    $msgText = "Click on the link below to check your Pay slip\nStaffID: {$staffid}\nPinCode: {$pincode}\nDetails: https://employee.sbpafrica.group";
+                    $msgText = $this->buildPinSmsMessage($staffid, $pincode, $shop);
                     $smsRes = $this->sendSingleSMS($phone, $msgText);
                     if ($smsRes['success']) {
                         $smsSuccessCount++;
