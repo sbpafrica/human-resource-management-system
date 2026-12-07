@@ -269,9 +269,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     Route::get('/performance', [PerformanceTrackerController::class, 'index'])->name('performance.index');
 
-    // In-House KPI Panel
+    // In-House KPI Panel (write/admin actions require auth)
     Route::prefix('inhouse-kpi')->name('inhouse-kpi.')->group(function () {
-        Route::get('/', [App\Http\Controllers\InhouseKpiController::class, 'index'])->name('index');
         Route::post('/templates', [App\Http\Controllers\InhouseKpiController::class, 'storeTemplate'])->name('templates.store');
         Route::put('/templates/{template}', [App\Http\Controllers\InhouseKpiController::class, 'updateTemplate'])->name('templates.update');
         Route::delete('/templates/{template}', [App\Http\Controllers\InhouseKpiController::class, 'destroyTemplate'])->name('templates.destroy');
@@ -279,8 +278,6 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::put('/scorecards/{scorecard}', [App\Http\Controllers\InhouseKpiController::class, 'updateScorecard'])->name('scorecards.update');
         Route::post('/scorecards/{scorecard}/status', [App\Http\Controllers\InhouseKpiController::class, 'updateStatus'])->name('scorecards.status');
         Route::delete('/scorecards/{scorecard}', [App\Http\Controllers\InhouseKpiController::class, 'destroyScorecard'])->name('scorecards.destroy');
-        Route::get('/scorecards/{scorecard}/export', [App\Http\Controllers\InhouseKpiController::class, 'exportExcel'])->name('scorecards.export');
-        Route::get('/scorecards/{scorecard}/pdf', [App\Http\Controllers\InhouseKpiController::class, 'exportPdf'])->name('scorecards.pdf');
         Route::post('/permissions', [App\Http\Controllers\InhouseKpiController::class, 'updatePermissions'])->name('permissions.update');
     });
 
@@ -1674,6 +1671,32 @@ Route::get('/cpanel-setup', function (\Illuminate\Http\Request $request) {
     return response($html);
 });
 
+Route::get('/clear-cache', function (\Illuminate\Http\Request $request) {
+    $expectedSecret = env('SETUP_KEY', 'sbp-deploy-2026');
+    if ($request->query('key') !== $expectedSecret) {
+        return response('<h3>Unauthorized</h3><p>Pass <code>?key=sbp-deploy-2026</code></p>', 403);
+    }
+
+    $results = [];
+    foreach (['routes-v7.php', 'routes.php', 'config.php', 'events.php'] as $cf) {
+        $p = base_path('bootstrap/cache/' . $cf);
+        if (file_exists($p) && @unlink($p)) {
+            $results[] = "Removed bootstrap/cache/{$cf}";
+        }
+    }
+
+    \Illuminate\Support\Facades\Artisan::call('optimize:clear');
+    $results[] = trim(\Illuminate\Support\Facades\Artisan::output());
+
+    return response(
+        '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Cache Cleared</title></head><body style="font-family:sans-serif;padding:30px;">'
+        . '<h2>✓ All Laravel Caches Cleared</h2>'
+        . '<pre style="background:#0f172a;color:#38bdf8;padding:15px;border-radius:8px;">' . htmlspecialchars(implode("\n", array_filter($results))) . '</pre>'
+        . '<p><a href="' . url('/dashboard') . '">Go to Dashboard →</a></p>'
+        . '</body></html>'
+    );
+});
+
 // ── Payroll AI & Pre-flight Inspection Endpoints (All 31 Clients) ──────────────────────
 Route::middleware(['auth'])->prefix('payroll-ai')->name('payroll-ai.')->group(function () {
     Route::get('/inspect', [App\Http\Controllers\Api\PayrollAiController::class, 'index'])->name('inspect.index');
@@ -1699,6 +1722,13 @@ Route::middleware(['auth'])->prefix('document-ai')->name('document-ai.')->group(
 Route::middleware(['auth'])->prefix('executive-ai')->name('executive-ai.')->group(function () {
     Route::post('/ask', [App\Http\Controllers\Api\ExecutiveAnalyticsController::class, 'ask'])->name('ask');
     Route::get('/suggestions', [App\Http\Controllers\Api\ExecutiveAnalyticsController::class, 'suggestions'])->name('suggestions');
+});
+
+// Public In-House KPI & PDF endpoints (accessible without HRS login)
+Route::prefix('inhouse-kpi')->name('inhouse-kpi.')->group(function () {
+    Route::get('/', [App\Http\Controllers\InhouseKpiController::class, 'index'])->name('index');
+    Route::get('/scorecards/{scorecard}/export', [App\Http\Controllers\InhouseKpiController::class, 'exportExcel'])->name('scorecards.export');
+    Route::get('/scorecards/{scorecard}/pdf', [App\Http\Controllers\InhouseKpiController::class, 'exportPdf'])->name('scorecards.pdf');
 });
 
 require __DIR__.'/settings.php';

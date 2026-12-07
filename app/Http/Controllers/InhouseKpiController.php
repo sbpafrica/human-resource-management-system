@@ -92,8 +92,50 @@ class InhouseKpiController extends Controller
 
     public function index(Request $request)
     {
-        $this->authorizeView($request);
         $user = $request->user();
+
+        if (!$user) {
+            $scorecardsQuery = KpiScorecard::whereIn('status', ['published', 'approved'])
+                ->orderByDesc('review_month')
+                ->orderBy('employee_name');
+
+            if ($staffId = trim((string) $request->input('staff_id', ''))) {
+                $scorecardsQuery->whereRaw('TRIM(LOWER(staff_id)) = ?', [strtolower($staffId)]);
+            }
+            if ($month = trim((string) $request->input('month', ''))) {
+                $scorecardsQuery->where('review_month', $month);
+            }
+
+            $scorecards = $scorecardsQuery->get();
+
+            if ($request->wantsJson()) {
+                return response()->json([
+                    'scorecards' => $scorecards->map(fn ($sc) => array_merge($sc->toArray(), [
+                        'pdf_url'    => url("/inhouse-kpi/scorecards/{$sc->id}/pdf"),
+                        'export_url' => url("/inhouse-kpi/scorecards/{$sc->id}/export"),
+                    ])),
+                ]);
+            }
+
+            return Inertia::render('InhouseKpi/Index', [
+                'inhouseStaff'   => [],
+                'templates'      => [],
+                'scorecards'     => $scorecards,
+                'rolesMatrix'    => [],
+                'kpiPermissions' => self::KPI_PERMISSIONS,
+                'capabilities'   => [
+                    'canDraft'             => false,
+                    'canApprove'           => false,
+                    'canManagePermissions' => false,
+                ],
+                'flash'          => [
+                    'success' => session('success'),
+                    'error'   => session('error'),
+                ],
+            ]);
+        }
+
+        $this->authorizeView($request);
         $canManageAll = $this->canManageAll($user);
 
         // Fetch SBP Africa in-house employees
@@ -271,7 +313,10 @@ class InhouseKpiController extends Controller
 
     public function exportExcel(Request $request, KpiScorecard $scorecard)
     {
-        $this->authorizeView($request);
+        $user = $request->user();
+        if ($user) {
+            $this->authorizeView($request);
+        }
 
         $spreadsheet = new Spreadsheet();
         $sheet = $spreadsheet->getActiveSheet();
@@ -454,23 +499,26 @@ class InhouseKpiController extends Controller
 
     public function exportPdf(Request $request, KpiScorecard $scorecard)
     {
-        $this->authorizeView($request);
         $user = $request->user();
 
-        if (!$this->canManageAll($user)) {
-            $staffMatch = Schema::hasTable('newemployeedata')
-                ? DB::table('newemployeedata')
-                    ->select('staffid')
-                    ->where('email', $user->email)
-                    ->first()
-                : null;
+        if ($user) {
+            $this->authorizeView($request);
 
-            $isOwner = $staffMatch
-                ? $scorecard->staff_id === $staffMatch->staffid
-                : strcasecmp($scorecard->employee_name, (string) $user->name) === 0;
+            if (!$this->canManageAll($user)) {
+                $staffMatch = Schema::hasTable('newemployeedata')
+                    ? DB::table('newemployeedata')
+                        ->select('staffid')
+                        ->where('email', $user->email)
+                        ->first()
+                    : null;
 
-            if (!$isOwner || !in_array($scorecard->status, ['published', 'approved'], true)) {
-                abort(403, 'You are not authorized to view this KPI scorecard.');
+                $isOwner = $staffMatch
+                    ? $scorecard->staff_id === $staffMatch->staffid
+                    : strcasecmp($scorecard->employee_name, (string) $user->name) === 0;
+
+                if (!$isOwner || !in_array($scorecard->status, ['published', 'approved'], true)) {
+                    abort(403, 'You are not authorized to view this KPI scorecard.');
+                }
             }
         }
 

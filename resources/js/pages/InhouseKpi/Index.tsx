@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Head, router } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
 import AppLayout from '@/layouts/app-layout';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -195,6 +195,8 @@ export default function InhouseKpiIndex({
   capabilities,
   flash,
 }: Props) {
+  const { auth } = usePage<{ auth?: { user?: { id: number; name: string } | null } }>().props;
+  const isAuthenticated = Boolean(auth?.user);
   const [activeTab, setActiveTab] = useState<'scorecards' | 'templates' | 'permissions'>('scorecards');
 
   // Filters
@@ -472,13 +474,8 @@ export default function InhouseKpiIndex({
     );
   };
 
-  return (
-    <AppLayout
-      breadcrumbs={[
-        { title: 'Dashboard', href: '/dashboard' },
-        { title: 'In-House KPI Panel', href: '/inhouse-kpi' },
-      ]}
-    >
+  const pageContent = (
+    <>
       <Head title="In-House KPI Panel" />
 
       <div className="p-6 max-w-[1600px] w-full min-w-0 mx-auto space-y-6">
@@ -1520,6 +1517,37 @@ export default function InhouseKpiIndex({
           </form>
         </DialogContent>
       </Dialog>
-    </AppLayout>
+    </>
+  );
+
+  if (isAuthenticated) {
+    return (
+      <AppLayout
+        breadcrumbs={[
+          { title: 'Dashboard', href: '/dashboard' },
+          { title: 'In-House KPI Panel', href: '/inhouse-kpi' },
+        ]}
+      >
+        {pageContent}
+      </AppLayout>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-background">
+      <header className="border-b bg-card px-6 py-3 flex items-center justify-between">
+        <div className="flex items-center gap-2 font-semibold text-base">
+          <ClipboardCheck className="h-5 w-5 text-indigo-600" />
+          <span>SBP Africa &mdash; In-House KPI Scorecards</span>
+        </div>
+        <a
+          href="/login"
+          className="text-sm font-medium text-indigo-600 hover:underline"
+        >
+          HRS Login
+        </a>
+      </header>
+      {pageContent}
+    </div>
   );
 }
