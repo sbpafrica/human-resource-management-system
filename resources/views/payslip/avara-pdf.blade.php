@@ -171,17 +171,8 @@
         </tr>
 
         @php
-            $basicSal = (float)($payslip->BASIC_SALARY_GHC ?? $payslip->basic ?? 0);
-            $legalDays = (float)($payslip->LEGAL_WORK_DAYS ?? 26);
-            $dailyRate = ($basicSal > 0 && $legalDays > 0) ? ($basicSal / $legalDays) : 0;
-            
-            $weekendOtAmt = (float)($payslip->saturdayovertime ?? $payslip->WEEKEND_OVERTIME_AMOUNT_GHC ?? 0);
-            if ($weekendOtAmt > 0 && $dailyRate > 0) {
-                $rawWeekendDays = $weekendOtAmt / $dailyRate;
-                $weekendDaysFormatted = (abs($rawWeekendDays - round($rawWeekendDays)) < 0.15) ? (int)round($rawWeekendDays) : round($rawWeekendDays, 2);
-            } else {
-                $weekendDaysFormatted = 0;
-            }
+            $weekendOtHrs = (float)($payslip->WEEKEND_OVERTIME_HRS ?? $payslip->weekendOT ?? 0);
+            $weekendHrsFormatted = $weekendOtHrs == 0 ? 0 : round($weekendOtHrs, 2);
 
             $transportAmt = (float)($payslip->allowance ?? $payslip->TRANSPORT_GHC ?? 0);
             $transportDaysFormatted = ($transportAmt > 0) ? (int)($payslip->workdays ?? $payslip->NUMBER_OF_DAYS_WORKED ?? 0) : 0;
@@ -190,7 +181,7 @@
         <!-- Weekend Overtime -->
         <tr>
             <td colspan="2">Weekend Overtime</td>
-            <td class="text-right">{{ $weekendDaysFormatted }}</td>
+            <td class="text-right">{{ $weekendHrsFormatted }}</td>
             <td class="text-center">{{ number_format((float)($payslip->saturdayovertime ?? $payslip->WEEKEND_OVERTIME_AMOUNT_GHC ?? 0), 2) }}</td>
             <td></td>
         </tr>
@@ -242,7 +233,7 @@
             <td colspan="2">SSNIT EE (0.5%)</td>
             <td></td>
             <td></td>
-            <td class="text-center">{{ number_format((float)($payslip->ssnitee ?? $payslip->SSNIT_EE_0_5_PERCENT ?? 0), 2) }}</td>
+            <td class="text-center">{{ number_format((float)((float)($payslip->SSNIT_EE_0_5_PERCENT ?? 0) > 0 ? $payslip->SSNIT_EE_0_5_PERCENT : ($payslip->ssnitee ?? 0)), 2) }}</td>
         </tr>
         <tr>
             <td colspan="2">Petra (5%)</td>

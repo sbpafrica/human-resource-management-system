@@ -1128,6 +1128,7 @@ class PayslipController extends Controller
 
             $saturdayOtHrs = $getP('weekendOT') 
                 ?? $getP('weekend_ot') 
+                ?? $getP('weekend_overtime_hrs')
                 ?? $getP('TOT_OFFDAY')
                 ?? $getP('totoffday')
                 ?? $getP('saturday_hours')
@@ -1340,27 +1341,31 @@ class PayslipController extends Controller
             ?? 0
         );
 
-        $payslip->ssnitee = (float) (
-            $payslip->ssnitee
+        $rawSsnitDed = $payslip->ssnitee
             ?? $getP('ssnit_ee')
-            ?? $getP('ssnitee') 
-            ?? $getP('ssnit') 
+            ?? $getP('ssnitee')
+            ?? $getP('ssnit_ee_0_5_percent')
+            ?? $getP('ssnitee05percent')
+            ?? $getP('ssnit_ee_5_5_percent')
+            ?? $getP('ssnit_5_5_percent')
+            ?? $getP('ssnit_ee_5_5')
+            ?? $getP('ssnitee55')
+            ?? $getP('ssnitee55percent')
             ?? $getP('ps_pension_salarie')
             ?? $getP('pspensionsalarie')
             ?? $getP('cnss')
-            ?? $getP('ssnit_ee_5_5') 
-            ?? $getP('ssnitee55') 
-            ?? $getP('ssnitee55percent') 
-            ?? $getP('ssnit_ee_5_5_percent') 
-            ?? $getP('ssnit_5_5_percent') 
-            ?? $getP('ssnit_ee_0_5_percent') 
-            ?? $getP('ssnitee05percent') 
-            ?? $getP('ssf_13_percent') 
-            ?? $getP('ssf') 
+            ?? $getP('ssf_13_percent')
+            ?? $getP('ssf')
             ?? $getP('ssfyeed')
             ?? $getP('ssfyee')
-            ?? 0
-        );
+            ?? null;
+        if ($rawSsnitDed === null) {
+            $fallbackSsnit = $getP('ssnit');
+            if ($fallbackSsnit !== null && is_numeric($fallbackSsnit)) {
+                $rawSsnitDed = $fallbackSsnit;
+            }
+        }
+        $payslip->ssnitee = (float) ($rawSsnitDed ?? 0);
         $payslip->ssfyeed = $payslip->ssnitee;
         $payslip->ssfyee  = $payslip->ssnitee;
 
