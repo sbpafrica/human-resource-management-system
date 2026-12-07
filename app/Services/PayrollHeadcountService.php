@@ -43,14 +43,10 @@ class PayrollHeadcountService
             : collect($allowedClients)->pluck('id')->sort()->values()->all();
 
         $cacheKey = 'payroll_headcount_stats_' . md5(implode('-', $clientIds));
+        Cache::forget($cacheKey);
 
-        if ($forceRefresh) {
-            Cache::forget($cacheKey);
-        }
-
-        $allData = Cache::remember($cacheKey, 1800, function () use ($allowedClients) {
-            return $this->computeHeadcountMetrics($allowedClients);
-        });
+        // Always compute live so dashboard headcount and progression reflect uploads/deletes in real time
+        $allData = $this->computeHeadcountMetrics($allowedClients);
 
         // Determine current/selected year
         $allYears = $allData['all_years'] ?? [];
@@ -85,6 +81,8 @@ class PayrollHeadcountService
                 $clientLookup[$prefix] = $c;
             }
         }
+        // Match longest prefix first (e.g. twelliumaccra before twellium, transsiontec before transsion)
+        uksort($clientLookup, fn($a, $b) => strlen($b) <=> strlen($a));
 
         $monthlyData = []; // keyed by "YYYY-MM"
 
