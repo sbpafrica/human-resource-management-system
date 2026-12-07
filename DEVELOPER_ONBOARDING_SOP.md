@@ -1,232 +1,158 @@
 # Developer Onboarding & System Operations SOP
 ## Human Resource & Payroll Management System (HRS)
 
-> **Handover Notice for New Developers:**  
-> Welcome to the SBP Africa HRS platform repository! This document is your complete operational guide to maintaining, debugging, extending, and deploying the Human Resource & Payroll Management System.
+> **Handover Notice for Developers:**  
+> Welcome to the SBP Africa HRS platform repository. This document is your operational guide to maintaining, debugging, extending, and deploying the Human Resource & Payroll Management System.
+
+**Last Updated:** December 2026  
 
 ---
 
 ## Table of Contents
-1. [System Purpose & Domain Architecture](#1-system-purpose--domain-architecture)
-2. [Tech Stack & Dependencies](#2-tech-stack--dependencies)
-3. [Local Development Environment Setup](#3-local-development-environment-setup)
-4. [Codebase Architecture & Key Files](#4-codebase-architecture--key-files)
-5. [Client Multi-Tenancy & Data Scoping](#5-client-multi-tenancy--data-scoping)
-6. [Statutory Business Logic & Formulas](#6-statutory-business-logic--formulas)
-7. [Automated Tasks & Background Jobs](#7-automated-tasks--background-jobs)
-8. [CI/CD Deployment & Release Protocol](#8-cicd-deployment--release-protocol)
-9. [Developer Golden Rules & Common Troubleshooting](#9-developer-golden-rules--common-troubleshooting)
+1. System Purpose & Domain Architecture
+2. Tech Stack & Dependencies
+3. Local Development Environment Setup
+4. Codebase Architecture & Key Files
+5. Client Multi-Tenancy & Data Scoping
+6. Dynamic Payroll Columns & Schema Safety
+7. Statutory Business Logic & Payslip Normalization
+8. Automated Tasks & Background Jobs
+9. CI/CD & cPanel Deployment Protocol
+10. Developer Golden Rules & Troubleshooting
 
 ---
 
 ## 1. System Purpose & Domain Architecture
 
-The **HRS Application** manages employee records, contract lifecycles, monthly salary processing, statutory tax/pension reporting, payslip compilation, and field sales PIN management for SBP Africa and its client companies (e.g. *Melcom, Twellium, Transsion, PZ Cussons, Jaykay, OFI, Bunge West Africa, Olam Food, Shefer, etc.*).
-
-### Primary System Modules:
-- **Employee Portal & Master Data:** Employee contact details, bank accounts, SSNIT numbers, and document archives.
-- **Multi-Client Payroll Engine:** Individual payroll calculations per subsidiary entity.
-- **Statutory Deductions & Audits:** SSNIT Tier 1 & 2, Petra Trust Provident Fund (5%), GRA PAYE Tax, and compliance audit reports.
-- **Payslip Generation:** Automated PDF compilation and bulk distribution.
-- **Twellium & Field PIN Management:** 4-digit PIN code generation and mNotify SMS dispatches for field sales teams.
-- **IT Asset Allocation:** Hardware inventory management and staff assignments.
-- **Automated Birthday Engine:** Daily automated SMS greetings with retry mechanisms.
+The **HRS Application** (`https://hrs.sbpafrica.group`) manages employee master data, contract lifecycles, monthly multi-client salary processing, statutory tax/pension reporting, payslip compilation, In-House KPIs, GRA PAYE exports, leave workflows, complaints, documents, IT assets, and field sales PINs for SBP Africa and its client companies (*Melcom, Twellium, Twellium Accra, Transsion, Tecno, Transsnet, Transsion BFA, Century, Avara, PZ Cussons, Jaykay, OFI, Bunge, Shefer, Gmoney, Honda, etc.*).
 
 ---
 
 ## 2. Tech Stack & Dependencies
 
-- **PHP / Backend:** PHP 8.2+, Laravel 11
-- **Frontend / Client:** Inertia.js (React 18 + TypeScript)
+- **PHP / Backend:** PHP 8.2+, Laravel 12 (`^12.0`)
+- **Frontend / Client:** Inertia.js v2 (`^2.0`), React, TypeScript, Vite 6
 - **Styling & UI:** Tailwind CSS, Shadcn UI, Lucide React Icons
-- **PDF Generation:** DomPDF / TCPDF
-- **Spreadsheet Operations:** PhpSpreadsheet (`Xlsx`)
+- **PDF Generation:** `barryvdh/laravel-dompdf`, `mpdf/mpdf`, `tecnickcom/tcpdf`, `setasign/fpdi`
+- **Spreadsheet Operations:** `phpoffice/phpspreadsheet` (`^5.3`)
+- **Permissions:** `spatie/laravel-permission` (`^6.23`)
 - **SMS Gateway:** mNotify API Integration (`config/services.php`)
 - **Database:** MySQL / MariaDB
-- **CI/CD & Hosting:** GitHub Actions + cPanel / Linux SSH (`sbpafrica@jobportal.sbpafrica.group`)
 
 ---
 
 ## 3. Local Development Environment Setup
 
-Follow these steps to run the application on your local machine:
-
 ### 1. Prerequisites
-Ensure your local machine has installed:
-- PHP >= 8.2 with `pdo_mysql`, `mbstring`, `gd`, `bcmath`, `xml`, `zip` extensions.
+- PHP >= 8.2 with `pdo_mysql`, `mbstring`, `gd`, `bcmath`, `xml`, `zip`
 - Node.js >= 20.x & NPM
 - Composer >= 2.x
-- MySQL Server
+- MySQL / MariaDB
 
-### 2. Clone Repository & Install Dependencies
+### 2. Clone & Install
 ```bash
 git clone https://github.com/sbpafrica/human-resource-management-system.git
 cd human-resource-management-system
-
-# Install PHP dependencies
 composer install
-
-# Install Frontend JavaScript dependencies
 npm install
 ```
 
-### 3. Environment Configuration
-Copy the environment example file and generate an application encryption key:
+### 3. Environment & Migrations
 ```bash
 cp .env.example .env
 php artisan key:generate
-```
-
-Configure your local database credentials in `.env`:
-```env
-DB_CONNECTION=mysql
-DB_HOST=127.0.0.1
-DB_PORT=3306
-DB_DATABASE=hrs_db
-DB_USERNAME=root
-DB_PASSWORD=
-```
-
-### 4. Run Migrations & Build Assets
-```bash
-# Run database migrations
 php artisan migrate
-
-# Compile assets in development mode (hot reloading)
-npm run dev
 ```
 
-### 5. Launch Development Server
-In a separate terminal tab:
+### 4. Run Locally
 ```bash
+npm run dev
 php artisan serve
 ```
-Access the application at `http://127.0.0.1:8000`.
 
 ---
 
 ## 4. Codebase Architecture & Key Files
 
-| Folder / Path | Description / Key Components |
+| Path | Purpose |
 | :--- | :--- |
-| [`routes/web.php`](file:///routes/web.php) | Main HTTP routes definition file. |
-| [`app/Http/Controllers/`](file:///app/Http/Controllers/) | Business logic controllers for all modules. |
-| ├── [`PayrollController.php`](file:///app/Http/Controllers/PayrollController.php) | Centralized payroll calculation engine. |
-| ├── [`PayslipController.php`](file:///app/Http/Controllers/PayslipController.php) | PDF payslip compilation & download routines. |
-| ├── [`TwelliumPinController.php`](file:///app/Http/Controllers/TwelliumPinController.php) | Twellium field staff PIN management & SMS dispatch. |
-| ├── [`BankDetailController.php`](file:///app/Http/Controllers/BankDetailController.php) | Bank account Excel bulk upload & validation. |
-| ├── [`SsnitController.php`](file:///app/Http/Controllers/SsnitController.php) | Tier 1/2 SSNIT reporting controller. |
-| ├── [`PetraController.php`](file:///app/Http/Controllers/PetraController.php) | Petra Trust 5% Provident Fund controller. |
-| └── `*PayController.php` | Client-specific payroll controllers (*MelcomPayController*, *TecnoPayController*, etc.). |
-| [`app/Console/Kernel.php`](file:///app/Console/Kernel.php) | Task scheduler definitions (Birthday SMS cron schedules). |
-| [`resources/js/pages/`](file:///resources/js/pages/) | Inertia React views (TypeScript `.tsx` files). |
-| ├── [`TwelliumPin/Index.tsx`](file:///resources/js/pages/TwelliumPin/Index.tsx) | Twellium PIN UI table & modal components. |
-| └── [`Payroll/`](file:///resources/js/pages/Payroll/) | Salary payment interface. |
-| [`resources/js/components/app-sidebar.tsx`](file:///resources/js/components/app-sidebar.tsx) | Main sidebar menu structure and permissions scoping. |
-| [`resources/js/components/nav-main.tsx`](file:///resources/js/components/nav-main.tsx) | Navigation tree component with auto-expansion logic. |
-| [`.github/workflows/deploy.yml`](file:///.github/workflows/deploy.yml) | GitHub Actions CI/CD deployment script. |
+| `routes/web.php` | Main HTTP & Inertia route definitions. |
+| `routes/console.php` | Scheduled commands (`birthday:send`, `birthday:retry-failed`) & Artisan utilities. |
+| `app/Http/Controllers/` | Module controllers (`*PayController.php`, `PayslipController.php`, `InhouseKpiController.php`, `PayePortalController.php`, `TwelliumPinController.php`, `BankDetailController.php`, `SsnitController.php`, `PetraController.php`, `Admin/*`). |
+| `app/Models/PayrollColumn.php` | Custom column registry, header alias mapping (`buildHeaderIndexMap`, `extractValue`, `extractCustomColumnValues`), and template augmentation (`augmentTemplate`). |
+| `app/Models/TwelliumOvertime.php` | Twellium Kumasi overtime storage & custom OT column overrides. |
+| `app/Services/Paye/GraPayeService.php` | GRA monthly PAYE computation & `.xlsx`/`.xlsm` export service. |
+| `resources/views/payslip/` | Client-specific & general Blade PDF payslip templates (`pdf.blade.php`, `general-bulk-pdf.blade.php`, `avara-pdf.blade.php`, `twellium-pdf.blade.php`, `inhouse-pdf.blade.php`, etc.). |
+| `resources/views/kpi/` | `scorecard-pdf.blade.php` for In-House KPI PDF exports. |
+| `resources/js/pages/` | Inertia React/TypeScript pages (`Twelliumpay/Index.tsx`, `InhouseKpi/Index.tsx`, `PayePortal/Index.tsx`, `Admin/PayrollColumns/Index.tsx`, etc.). |
+| `resources/js/components/app-sidebar.tsx` | Role- and client-scoped sidebar navigation. |
 
 ---
 
 ## 5. Client Multi-Tenancy & Data Scoping
 
-The system segregates client data dynamically based on user role:
-
-### Super Admin Access (`$user->is_super_admin === true`):
-- Has full access to all client companies, salary data, and system settings.
-
-### Scoped Client Admin Access:
-- Scoped users belong to specific client entities via `$user->clients()`.
-- Controllers enforce keyword matching between client records (`u.company`, `c.shop`, `client_name`, `short_name`, `slug`).
-
-> [!TIP]
-> When adding new database queries filtering by company, always check both full client name and `short_name` to ensure records match existing database entries.
+- **Super Admin (`$user->is_super_admin === true`)**: Full access across all clients and settings.
+- **Scoped Client Admins**: Filtered via `$user->clients()` and `HandleInertiaRequests` shared props.
+- **Supervisor / HOD (`$user->is_supervisor_or_hod`)**: Grants review access in In-House KPIs.
 
 ---
 
-## 6. Statutory Business Logic & Formulas
+## 6. Dynamic Payroll Columns & Schema Safety
 
-1. **SSNIT Deductions:**
-   - **Tier 1 (Employer & Employee Ratios):** Calculated on Basic Earnings according to standard SSNIT guidelines.
-   - **Tier 2 (Private Scheme):** 5% mandatory statutory contribution.
-
-2. **Petra Trust 5% Provident Fund:**
-   - Applied on basic earnings.
-   - **Excel Formula Equivalent:**  
-     `=ROUND(IF(basic <= 587.79, 29.39, basic * 0.05), 2)`
-
-3. **GRA PAYE Income Tax:**
-   - Applied progressively using Ghana Revenue Authority monthly tax brackets on taxable income (Gross Earnings minus SSNIT Tier 1 employee contribution).
+1. **Always use `toArray(null, true, false, false)`** when reading Excel files with PhpSpreadsheet so formulas return raw floats without currency/comma formatting artifacts.
+2. **Schema-safe inserts on upload**: Monthly tables vary across clients and historical periods. Always filter insert payloads against `Schema::getColumnListing($tableName)` (`array_intersect_key`) before `DB::table($tableName)->insert(...)` so extra spreadsheet columns never trigger `SQLSTATE[42S22]` errors.
+3. **Bound string lengths**: Truncate string fields (e.g., `staff_id`, `staff_name`, `designation`) to match database column limits before inserting.
+4. **Helper signatures in `PayrollColumn`**:
+   - `PayrollColumn::buildHeaderIndexMap(array $headerRow, array $fieldAliases, array $defaultIndexes = []): array`
+   - `PayrollColumn::extractValue(array $row, ?int $idx, string $type = 'str', $default = null)`
+   - `PayrollColumn::extractCustomColumnValues(array $row, array $headerRow, string $clientDb): array`
 
 ---
 
-## 7. Automated Tasks & Background Jobs
+## 7. Statutory Business Logic & Payslip Normalization
 
-The application relies on Laravel Task Scheduler for automated events:
+1. **SSNIT & Petra**:
+   - **SSNIT Tier 1/EE**: `PayslipController::normalizePayslip()` must check contribution columns (e.g., `ssnit_ee`, `ssnit_ee_0_5_percent`, `ssnit_ee_5_5_percent`) **before** `ssnit` (and only use `ssnit` when `is_numeric`), because clients like Avara store the alphanumeric SSNIT ID in column `SSNIT`.
+   - **Petra 5%**: Applied on basic earnings (`=ROUND(IF(basic <= 587.79, 29.39, basic * 0.05), 2)`).
+2. **GRA PAYE**: Progressive monthly Ghana Revenue Authority tax brackets implemented in `GraPayeService`.
+3. **Client Payslip Rules**:
+   - **Avara (`avara-pdf.blade.php`)**: Displays `WEEKEND_OVERTIME_HRS` directly and `SSNIT_EE_0_5_PERCENT`.
+   - **Century (`pdf.blade.php` & `general-bulk-pdf.blade.php`)**: Mirrors `BACKPAY PAID` (excluding `BASIC BACKPAY`) in both Earnings and Deductions, and displays `Salary Advance` and `Overtime Tax` in Deductions.
 
-1. **Birthday SMS Dispatch (`birthday:send`)**:
-   - **Schedule:** Daily at **08:00 AM**.
-   - **Action:** Fetches active employees born on the current date and dispatches personalized birthday SMS via mNotify API.
+---
 
-2. **Birthday SMS Retry Mechanism (`birthday:retry-failed`)**:
-   - **Schedule:** Every **4 hours**.
-   - **Action:** Re-attempts sending failed SMS messages once gateway balance or connection is restored.
+## 8. Automated Tasks & Background Jobs
 
-3. **Background Resume Parser (`ParseResumeJob`)**:
-   - Dispatched asynchronously via Laravel Queue worker whenever a job applicant submits a CV.
+Configured in `routes/console.php`:
+- `birthday:send` — Daily at `08:00`
+- `birthday:retry-failed` — Every 4 hours
 
-### cPanel Cron Setup Requirement:
-Ensure the following cron job is active on the server:
+Server cron entry:
 ```bash
-* * * * * cd /home/sbpafrica/jobportal.sbpafrica.group && php artisan schedule:run >> /dev/null 2>&1
+* * * * * cd /path/to/hrs && php artisan schedule:run >> /dev/null 2>&1
 ```
 
 ---
 
-## 8. CI/CD Deployment & Release Protocol
+## 9. CI/CD & cPanel Deployment Protocol
 
-Deployment to production (`jobportal.sbpafrica.group`) is fully automated via GitHub Actions.
-
-### Deployment Flow:
-1. Developer pushes code to `main` branch.
-2. GitHub Actions runner compiles frontend assets (`npm run build`) and packages the release archive.
-3. SCP uploads `deploy.tar.gz` to server directory `/home/sbpafrica/jobportal.sbpafrica.group`.
-4. SSH executes server commands (`tar -xzf`, `chmod -R 775 storage bootstrap/cache`, `php artisan migrate --force`, `config:cache`, `route:cache`, `view:cache`).
-
-### Required GitHub Secrets (In Repository Settings):
-- `SSH_HOST`: `jobportal.sbpafrica.group`
-- `SSH_USERNAME`: `sbpafrica`
-- `SSH_PASSWORD`: *(Stored in GitHub Secrets)*
-- `SSH_PORT`: `22`
-- `TARGET_DIR`: `/home/sbpafrica/jobportal.sbpafrica.group`
+1. **GitHub Actions (`.github/workflows/deploy.yml`)**: Builds assets and deploys on push to `main`.
+2. **Manual cPanel ZIP Packaging**:
+   - Always run `npm run build` after any `resources/js/` change.
+   - Include `public/build/`, modified PHP/Blade/route files, and any new `database/migrations/` files.
+   - **Never** include `.env` or `.htaccess` in deployment ZIPs.
+   - Verify archive integrity with `zip -T <archive>.zip`.
+   - After extracting on cPanel, run `php artisan migrate --force` when new migrations exist.
 
 ---
 
-## 9. Developer Golden Rules & Common Troubleshooting
+## 10. Developer Golden Rules & Troubleshooting
 
-> [!CAUTION]
-> **RULE 1: STRICT SECURITY REGARDING `.env`**  
-> NEVER commit or push `.env` files to git. `.env` is listed in `.gitignore`. Production `.env` resides strictly on the cPanel server.
-
-> [!IMPORTANT]
-> **RULE 2: FRONTEND ASSETS REBUILD**  
-> Whenever you modify React or TypeScript files in `resources/js/`, you MUST run `npm run build` before packaging manual ZIP archives.
-
-> [!TIP]
-> **RULE 3: LARAVEL QUERY BUILDER CLONING**  
-> When fetching record counts in controllers before pagination, ALWAYS use `(clone $query)->count()`. Calling `$query->count()` without `clone` mutates the internal `select` columns of the query builder object.
-
-### Debugging & Inspection Checklist:
-- **Server Application Logs:** `tail -f storage/logs/laravel.log`
-- **Clearing Caches on Server:**
+- **RULE 1:** Never commit `.env` or include `.env`/`.htaccess` in cPanel ZIPs.
+- **RULE 2:** Always run `php -l` on modified PHP files and `npm run build` after frontend edits.
+- **RULE 3:** Always clone query builders before calling `->count()` (`(clone $query)->count()`).
+- **Logs & Cache Reset:**
   ```bash
-  php artisan config:clear
-  php artisan route:clear
-  php artisan cache:clear
-  php artisan view:clear
-  ```
-- **Updating Deployment Archive Manually:**
-  ```bash
-  npm run build
-  zip -r hrs-deploy.zip . -x "*.env*" "*.git*" "storage/*.key" "node_modules/*"
+  tail -f storage/logs/laravel.log
+  php artisan config:clear && php artisan route:clear && php artisan cache:clear && php artisan view:clear
   ```
