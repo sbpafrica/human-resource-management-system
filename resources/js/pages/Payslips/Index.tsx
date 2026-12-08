@@ -977,17 +977,7 @@ export default function Index({ clientSlug, client, payslip, month, formattedMon
                                 <tr>
                                     <td colSpan={2} className="p-2">Sat & Sun Overtime</td>
                                     <td className="p-2 text-right">
-                                        {(() => {
-                                            const basicSal = Number(payslip.BASIC_SALARY_GHC || payslip.basic || 0);
-                                            const legalDays = Number(payslip.LEGAL_WORK_DAYS || 26);
-                                            const dailyRate = (basicSal > 0 && legalDays > 0) ? (basicSal / legalDays) : 0;
-                                            const weekendOtAmt = Number(payslip.saturdayovertime || payslip.WEEKEND_OVERTIME_AMOUNT_GHC || 0);
-                                            if (weekendOtAmt > 0 && dailyRate > 0) {
-                                                const rawDays = weekendOtAmt / dailyRate;
-                                                return (Math.abs(rawDays - Math.round(rawDays)) < 0.15) ? Math.round(rawDays) : Number(rawDays.toFixed(2));
-                                            }
-                                            return 0;
-                                        })()}
+                                        {parseFloat(Number(payslip.WEEKEND_OVERTIME_HRS ?? payslip.weekendOT ?? 0).toFixed(2))}
                                     </td>
                                     <td className="p-2 text-center">{Number(payslip.saturdayovertime || payslip.WEEKEND_OVERTIME_AMOUNT_GHC || 0).toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                                     <td></td>
@@ -1018,7 +1008,7 @@ export default function Index({ clientSlug, client, payslip, month, formattedMon
                                     <td colSpan={2} className="p-2">SSNIT EE (0.5%)</td>
                                     <td></td>
                                     <td></td>
-                                    <td className="p-2 text-center">{Number(payslip.ssnitee ?? payslip.SSNIT_EE_0_5_PERCENT ?? 0).toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                                    <td className="p-2 text-center">{Number(Number(payslip.SSNIT_EE_0_5_PERCENT ?? 0) > 0 ? payslip.SSNIT_EE_0_5_PERCENT : (payslip.ssnitee ?? 0)).toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                                 </tr>
                                 <tr>
                                     <td colSpan={2} className="p-2">Petra (5%)</td>
@@ -1053,7 +1043,7 @@ export default function Index({ clientSlug, client, payslip, month, formattedMon
                                     <td className="p-2 text-center total">{Number(payslip.grosspay ?? payslip.GROSS_SALARY_GHC ?? 0).toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                                     <td className="p-2 text-center total">
                                         {(
-                                            Number(payslip.ssnitee ?? payslip.SSNIT_EE_0_5_PERCENT ?? 0) +
+                                            Number(Number(payslip.SSNIT_EE_0_5_PERCENT ?? 0) > 0 ? payslip.SSNIT_EE_0_5_PERCENT : (payslip.ssnitee ?? 0)) +
                                             Number(payslip.petra ?? payslip.PETRA_5_PERCENT ?? 0) +
                                             Number(payslip.paye ?? payslip.PAYE_GHC ?? 0) +
                                             Number(payslip.overtimetax ?? payslip.OVERTIME_TAX_GHC ?? 0) +
