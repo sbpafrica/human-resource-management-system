@@ -78,7 +78,16 @@ class PayrollHeadcountService
         foreach ($allowedClients as $c) {
             $prefix = strtolower(trim($c->client_dbname ?? ''));
             if ($prefix) {
-                $clientLookup[$prefix] = $c;
+                $prefixes = \App\Models\PayrollColumn::getTablePrefixesForClient($prefix);
+                $cleanPrefix = preg_replace('/[^a-z0-9]/', '', $prefix);
+                if ($cleanPrefix !== '' && !in_array($cleanPrefix, $prefixes, true)) {
+                    $prefixes[] = $cleanPrefix;
+                }
+                foreach ($prefixes as $pfx) {
+                    if (!isset($clientLookup[$pfx])) {
+                        $clientLookup[$pfx] = $c;
+                    }
+                }
             }
         }
         // Match longest prefix first (e.g. twelliumaccra before twellium, transsiontec before transsion)
@@ -102,7 +111,7 @@ class PayrollHeadcountService
             foreach ($clientLookup as $dbPrefix => $client) {
                 if (str_starts_with($tbl, $dbPrefix)) {
                     $rest = substr($tbl, strlen($dbPrefix));
-                    if (preg_match('/^(january|february|march|april|may|june|july|august|september|sept|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)(\d{2,4})(pay)?$/', $rest, $m)) {
+                    if (preg_match('/^_?(january|february|march|april|may|june|july|august|september|sept|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)_?(\d{2,4})(pay)?$/', $rest, $m)) {
                         $mName = $m[1];
                         $yPart = $m[2];
                         $year = (strlen($yPart) === 2) ? (2000 + (int)$yPart) : (int)$yPart;
@@ -440,14 +449,24 @@ class PayrollHeadcountService
                 continue;
             }
 
-            $candidates = [
-                "{$prefix}{$fullMonth}{$yy}pay",
-                "{$prefix}{$fullMonth}{$yy}",
-                "{$prefix}{$shortMonth}{$yy}pay",
-                "{$prefix}{$shortMonth}{$yy}",
-                "{$prefix}sept{$yy}pay",
-                "{$prefix}sept{$yy}",
-            ];
+            $prefixes = \App\Models\PayrollColumn::getTablePrefixesForClient($prefix);
+            $cleanPrefix = preg_replace('/[^a-z0-9]/', '', $prefix);
+            if ($cleanPrefix !== '' && !in_array($cleanPrefix, $prefixes, true)) {
+                $prefixes[] = $cleanPrefix;
+            }
+
+            $candidates = [];
+            foreach ($prefixes as $pfx) {
+                $candidates[] = "{$pfx}{$fullMonth}{$yy}pay";
+                $candidates[] = "{$pfx}{$fullMonth}{$yy}";
+                $candidates[] = "{$pfx}_{$fullMonth}{$yy}pay";
+                $candidates[] = "{$pfx}_{$fullMonth}{$yy}";
+                $candidates[] = "{$pfx}{$shortMonth}{$yy}pay";
+                $candidates[] = "{$pfx}{$shortMonth}{$yy}";
+                $candidates[] = "{$pfx}sept{$yy}pay";
+                $candidates[] = "{$pfx}sept{$yy}";
+            }
+            $candidates = array_values(array_unique($candidates));
 
             foreach ($candidates as $tbl) {
                 if (Schema::hasTable($tbl)) {

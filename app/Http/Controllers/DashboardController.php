@@ -287,6 +287,12 @@ class DashboardController extends Controller
             $dbName = strtolower(trim($client->client_dbname ?? ''));
             if (!$dbName) continue;
 
+            $prefixes = \App\Models\PayrollColumn::getTablePrefixesForClient($dbName);
+            $cleanDb = preg_replace('/[^a-z0-9]/', '', $dbName);
+            if ($cleanDb !== '' && !in_array($cleanDb, $prefixes, true)) {
+                $prefixes[] = $cleanDb;
+            }
+
             $clientTables = [];
 
             foreach ($months as $m) {
@@ -295,14 +301,18 @@ class DashboardController extends Controller
                 $shortMonth = strtolower($date->format('M'));
                 $year       = $date->format('y');
 
-                $candidates = [
-                    "{$dbName}{$fullMonth}{$year}pay",
-                    "{$dbName}{$fullMonth}{$year}",
-                    "{$dbName}{$shortMonth}{$year}pay",
-                    "{$dbName}{$shortMonth}{$year}",
-                    "{$dbName}sept{$year}pay",
-                    "{$dbName}sept{$year}",
-                ];
+                $candidates = [];
+                foreach ($prefixes as $pfx) {
+                    $candidates[] = "{$pfx}{$fullMonth}{$year}pay";
+                    $candidates[] = "{$pfx}{$fullMonth}{$year}";
+                    $candidates[] = "{$pfx}_{$fullMonth}{$year}pay";
+                    $candidates[] = "{$pfx}_{$fullMonth}{$year}";
+                    $candidates[] = "{$pfx}{$shortMonth}{$year}pay";
+                    $candidates[] = "{$pfx}{$shortMonth}{$year}";
+                    $candidates[] = "{$pfx}sept{$year}pay";
+                    $candidates[] = "{$pfx}sept{$year}";
+                }
+                $candidates = array_values(array_unique($candidates));
 
                 foreach ($candidates as $cand) {
                     $candLower = strtolower($cand);
@@ -471,7 +481,9 @@ class DashboardController extends Controller
         }
         $currentStaffIds = array_unique($currentStaffIds);
         $staffOnPayrollList  = $this->getEmployeeSample($currentTables, $currentStaffIds, $tableToClientMap);
-        $staffOnPayrollCount = count($currentStaffIds);
+        $staffOnPayrollCount = !empty($clientSummary)
+            ? (int) array_sum(array_column($clientSummary, 'count'))
+            : count($currentStaffIds);
 
         // ====================================================================
         // NO CONTACT DETAILS
@@ -828,7 +840,7 @@ class DashboardController extends Controller
 
             $candidates = [
                 'staffida', 'staffid', 'staff_id', 'staffno', 'staff_no',
-                'employ', 'employid', 'employee_id', 'id', 'matricule'
+                'employ', 'employid', 'emp_id', 'empid', 'employee_id', 'worker_id', 'id', 'matricule'
             ];
             foreach ($candidates as $cand) {
                 if (isset($lowerMap[$cand])) {
@@ -878,7 +890,7 @@ class DashboardController extends Controller
 
             $candidates = [
                 'name', 'fullname', 'full_name', 'employeename', 'employee_name', 'empoyeename',
-                'name1', 'names', 'nom'
+                'staff_name', 'staffname', 'worker_name', 'name1', 'names', 'nom'
             ];
             foreach ($candidates as $cand) {
                 if (isset($lowerMap[$cand])) {
