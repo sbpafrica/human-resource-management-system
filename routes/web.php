@@ -1468,7 +1468,6 @@ Route::get('/employeearchived/export', [ArchivedEmployeeController::class, 'expo
     // Generic fallback routes for all companies' Contracts, Contract Renewals, PETRA, STAT, and Salary Payment without dedicated controllers
     Route::get('/{client}/contracts', [App\Http\Controllers\GenericContractController::class, 'contracts'])->name('generic.contracts');
     Route::get('/{client}/contract-renewals', [App\Http\Controllers\GenericContractController::class, 'renewals'])->name('generic.contract-renewals');
-    Route::get('/{client}petrapay', [App\Http\Controllers\GenericContractController::class, 'petrapay'])->name('generic.petrapay');
     Route::get('/{client}stat', [App\Http\Controllers\GenericContractController::class, 'stat'])->name('generic.stat');
 
     // Generic SSNIT Payment routes for dynamic clients (e.g. /compughssnitpay) - must be placed before {client_dbname}pay

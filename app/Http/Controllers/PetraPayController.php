@@ -320,16 +320,23 @@ class PetraPayController extends Controller
         return [$query, $staffIdCol];
     }
 
+    private function findDynamicClient(string $client_dbname): object
+    {
+        $hyphenSlug = str_replace('_', '-', $client_dbname);
+        return DB::table('client')
+            ->where('client_dbname', $client_dbname)
+            ->orWhere('slug', $client_dbname)
+            ->orWhere('slug', $hyphenSlug)
+            ->firstOrFail();
+    }
+
     public function showClient(Request $request, string $client_dbname)
     {
         $request->validate([
             'month' => ['nullable', 'date_format:Y-m', 'after_or_equal:2020-01'],
         ]);
 
-        $client = DB::table('client')
-            ->where('client_dbname', $client_dbname)
-            ->orWhere('slug', $client_dbname)
-            ->firstOrFail();
+        $client = $this->findDynamicClient($client_dbname);
 
         $month = $request->input('month', now()->format('Y-m'));
         $date = Carbon::createFromFormat('Y-m', $month);
@@ -377,10 +384,7 @@ class PetraPayController extends Controller
                 'month' => ['required', 'date_format:Y-m', 'after_or_equal:2020-01'],
             ]);
 
-            $client = DB::table('client')
-                ->where('client_dbname', $client_dbname)
-                ->orWhere('slug', $client_dbname)
-                ->firstOrFail();
+            $client = $this->findDynamicClient($client_dbname);
 
             $month = $request->input('month');
             $date = Carbon::createFromFormat('Y-m', $month);
