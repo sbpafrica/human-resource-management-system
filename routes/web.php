@@ -1475,6 +1475,10 @@ Route::get('/employeearchived/export', [ArchivedEmployeeController::class, 'expo
     Route::get('/{client_dbname}ssnitpay', [SsnitPaymentController::class, 'showClient'])->name('generic.ssnitpay.index');
     Route::get('/{client_dbname}ssnitpay/export', [SsnitPaymentController::class, 'export'])->name('generic.ssnitpay.export');
 
+    // Generic PETRA Payment routes for dynamic clients (e.g. /compughpetrapay)
+    Route::get('/{client_dbname}petrapay', [PetraPayController::class, 'showClient'])->name('generic.petrapay.index');
+    Route::get('/{client_dbname}petrapay/export', [PetraPayController::class, 'exportClient'])->name('generic.petrapay.export');
+
     // Generic Salary Payment routes for dynamic clients (e.g. /compughpay)
     Route::get('/{client_dbname}pay', [SalaryPaymentController::class, 'index'])->name('generic.pay.index');
     Route::post('/{client_dbname}pay/upload', [SalaryPaymentController::class, 'upload'])->name('generic.pay.upload');
