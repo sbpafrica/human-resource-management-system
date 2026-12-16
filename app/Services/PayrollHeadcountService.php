@@ -98,13 +98,8 @@ class PayrollHeadcountService
         foreach ($allTables as $tableName) {
             $tbl = strtolower($tableName);
 
-            // Filter out foreign branches
-            if (
-                str_contains($tbl, 'benin') ||
-                str_contains($tbl, 'togo') ||
-                str_contains($tbl, 'civ') ||
-                str_contains($tbl, 'transburkina')
-            ) {
+            // Filter out Transburkina from headcount (Bunge CIV, Togo, and Benin are included)
+            if (str_contains($tbl, 'transburkina')) {
                 continue;
             }
 

@@ -54,7 +54,10 @@ class DashboardController extends Controller
             $allowedClients = $user->clients()->where('is_active', true)->get();
         }
 
-        // Exclude foreign branches (Benin, Togo, CIV) completely from the dashboard
+        // Preserve full active client list (including Bunge CIV, Togo, Benin) for Payroll Headcount
+        $headcountClients = $allowedClients->values();
+
+        // Exclude foreign branches (Benin, Togo, CIV) from Ghana compliance cards
         $allowedClients = $allowedClients->reject(function ($client) {
             $name  = strtolower($client->client_name ?? '');
             $short = strtolower($client->short_name ?? '');
@@ -392,7 +395,7 @@ class DashboardController extends Controller
 
         $headcountService = app(PayrollHeadcountService::class);
         $payrollHeadcountData = $headcountService->getHeadcountData(
-            $allowedClients,
+            $headcountClients,
             $request->filled('payroll_year') ? (int)$request->input('payroll_year') : null
         );
 
