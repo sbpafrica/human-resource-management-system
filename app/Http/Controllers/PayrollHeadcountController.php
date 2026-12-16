@@ -26,15 +26,13 @@ class PayrollHeadcountController extends Controller
             $allowedClients = $user->clients()->where('is_active', true)->get();
         }
 
-        // Exclude foreign branches (Benin, Togo, CIV, Transburkina)
+        // Include Bunge CIV, Togo, and Benin in Payroll Headcount; only exclude Transburkina if needed
         $allowedClients = $allowedClients->reject(function ($client) {
             $name  = strtolower($client->client_name ?? '');
             $short = strtolower($client->short_name ?? '');
             $db    = strtolower($client->client_dbname ?? '');
 
-            return str_contains($name, 'benin') || str_contains($short, 'benin') || str_contains($db, 'benin')
-                || str_contains($name, 'togo')  || str_contains($short, 'togo')  || str_contains($db, 'togo')
-                || str_contains($name, 'civ')   || str_contains($short, 'civ')   || str_contains($db, 'civ');
+            return str_contains($name, 'transburkina') || str_contains($short, 'transburkina') || str_contains($db, 'transburkina');
         })->values();
 
         $selectedYear = $request->filled('year') ? (int)$request->input('year') : null;
