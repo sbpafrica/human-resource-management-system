@@ -19,7 +19,7 @@ class Employee extends Model
     protected $fillable = [
         'staffid', 'employeename', 'company', 'shop', 'position', 'qualification',
         'startdate', 'dateofbirth', 'ghcard', 'phone1', 'phone2', 'gender',
-        'nationality', 'email', 'nextofkin', 'relation', 'contact', 'guarantor',
+        'nationality', 'email', 'nextofkin', 'relation', 'contact', 'dependants', 'guarantor',
         'contactgua', 'profilepic', 'ghanafront', 'ghanaback', 'signature',
         'gpsaddress', 'signature_date',
     ];

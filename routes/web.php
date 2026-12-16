@@ -702,6 +702,15 @@ Route::middleware(['auth'])->group(function () {
         });
         Route::get('/national-id', [App\Http\Controllers\TranssionBfaNationalIdController::class, 'index'])->name('national-id.index');
         Route::post('/national-id', [App\Http\Controllers\TranssionBfaNationalIdController::class, 'update'])->name('national-id.update');
+        Route::prefix('contracts')->name('contracts.')->group(function () {
+            Route::get('/',                  [App\Http\Controllers\TranssionBfaContractController::class, 'index'])->name('index');
+            Route::post('/',                 [App\Http\Controllers\TranssionBfaContractController::class, 'store'])->name('store');
+            Route::get('/download-template', [App\Http\Controllers\TranssionBfaContractController::class, 'downloadTemplate'])->name('download-template');
+            Route::post('/bulk-upload',      [App\Http\Controllers\TranssionBfaContractController::class, 'bulkUpload'])->name('bulk-upload');
+            Route::get('/download/{id}',     [App\Http\Controllers\TranssionBfaContractController::class, 'download'])->name('download');
+            Route::put('/{id}',              [App\Http\Controllers\TranssionBfaContractController::class, 'update'])->name('update');
+            Route::delete('/{id}',           [App\Http\Controllers\TranssionBfaContractController::class, 'destroy'])->name('destroy');
+        });
         Route::get('/',                    [App\Http\Controllers\TransbfaPayController::class, 'index'])->name('pay.index');
         Route::post('/upload',             [App\Http\Controllers\TransbfaPayController::class, 'upload'])->name('pay.upload');
         Route::get('/download-template',   [App\Http\Controllers\TransbfaPayController::class, 'downloadTemplate'])->name('pay.download-template');

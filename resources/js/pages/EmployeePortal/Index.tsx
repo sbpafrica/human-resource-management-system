@@ -35,6 +35,9 @@ interface Employee {
   nextofkin: string | null;
   relation: string | null;
   contact: string | null;
+  dependants: number | null;
+  bankname?: string | null;
+  rib?: string | null;
   guarantor: string | null;
   contactgua: string | null;
   profilepic: string | null;
@@ -124,6 +127,9 @@ export default function EmployeePortal({ employees, filters, totalRecords, searc
     nextofkin: "",
     relation: "",
     contact: "",
+    dependants: "",
+    bankname: "",
+    rib: "",
     guarantor: "",
     contactgua: "",
     profilepic: "",
@@ -148,6 +154,9 @@ export default function EmployeePortal({ employees, filters, totalRecords, searc
     nextofkin: string;
     relation: string;
     contact: string;
+    dependants: string;
+    bankname: string;
+    rib: string;
     guarantor: string;
     contactgua: string;
     profilepic: string;
@@ -265,6 +274,9 @@ export default function EmployeePortal({ employees, filters, totalRecords, searc
       nextofkin: employee.nextofkin || "",
       relation: employee.relation || "",
       contact: employee.contact || "",
+      dependants: employee.dependants !== null && employee.dependants !== undefined ? String(employee.dependants) : "",
+      bankname: employee.bankname || "",
+      rib: employee.rib || "",
       guarantor: employee.guarantor || "",
       contactgua: employee.contactgua || "",
       profilepic: employee.profilepic || "",
@@ -433,7 +445,7 @@ export default function EmployeePortal({ employees, filters, totalRecords, searc
   // EmployeePortal.tsx (or equivalent React component)
 const handleExport = () => {
   try {
-    const url = route("employeeportal.export", { search, sort, order });
+    const url = route("employeeportal.export", { search, sort, order, ...(onboardingClient ? { client: onboardingClient } : {}) });
     console.log('Export URL:', url); // Debug: Log the URL
     const link = document.createElement("a");
     link.href = url;
@@ -451,11 +463,11 @@ const handleExport = () => {
 
 const handleDownloadTemplate = () => {
   try {
-    const url = route("employeeportal.download-template");
+    const url = route("employeeportal.download-template", onboardingClient ? { client: onboardingClient } : {});
     console.log('Download Template URL:', url); // Debug: Log the URL
     const link = document.createElement("a");
     link.href = url;
-    link.download = "employees_template.xlsx";
+    link.download = onboardingClient === "Transsion BFA" ? "transsion_bfa_employees_template.xlsx" : "employees_template.xlsx";
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -471,7 +483,7 @@ const handleDownloadTemplate = () => {
     e.preventDefault();
     if (bulkUploadForm.data.file) {
       console.log("Uploading file:", bulkUploadForm.data.file.name);
-      bulkUploadForm.post(route("employeeportal.bulk-upload"), {
+      bulkUploadForm.post(route("employeeportal.bulk-upload", onboardingClient ? { client: onboardingClient } : {}), {
         forceFormData: true,
         onSuccess: () => {
           console.log("Bulk upload successful");
@@ -491,7 +503,7 @@ const handleDownloadTemplate = () => {
   return (
     <ErrorBoundary>
       <AppLayout breadcrumbs={breadcrumbs}>
-        <Head title={onboardingClient ? `${onboardingClient} Employee Onboarding` : "Employee Portal"} />
+        <Head title={onboardingClient ? `${onboardingClient} Employee Database` : "Employee Portal"} />
         <div className="flex h-full flex-1 flex-col gap-4 rounded-xl p-4">
           {showToast && (
             <div
@@ -516,7 +528,7 @@ const handleDownloadTemplate = () => {
 
           <div className="flex flex-col gap-4">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-              <h1 className="text-2xl font-bold">{onboardingClient ? `${onboardingClient} Employee Onboarding` : "Employee Portal"}</h1>
+              <h1 className="text-2xl font-bold">{onboardingClient ? `${onboardingClient} Employee Database` : "Employee Portal"}</h1>
               <div className="flex flex-col sm:flex-row gap-4">
                 <ShadcnInput
                   placeholder="Search by employee name, staff ID, or company..."
@@ -673,7 +685,7 @@ const handleDownloadTemplate = () => {
                           {errors.qualification && <p className="text-red-500 text-sm">{errors.qualification}</p>}
                         </div>
                         <div className="grid gap-2">
-                          <Label htmlFor="startdate">Start Date</Label>
+                          <Label htmlFor="startdate">{onboardingClient === "Transsion BFA" ? "Employment Start Date" : "Start Date"}</Label>
                           <Input
                             id="startdate"
                             type="date"
@@ -695,7 +707,7 @@ const handleDownloadTemplate = () => {
                           {errors.dateofbirth && <p className="text-red-500 text-sm">{errors.dateofbirth}</p>}
                         </div>
                         <div className="grid gap-2">
-                          <Label htmlFor="ghcard">Ghana Card</Label>
+                          <Label htmlFor="ghcard">{onboardingClient === "Transsion BFA" ? "National ID" : "Ghana Card"}</Label>
                           <Input
                             id="ghcard"
                             value={data.ghcard}
@@ -705,7 +717,7 @@ const handleDownloadTemplate = () => {
                           {errors.ghcard && <p className="text-red-500 text-sm">{errors.ghcard}</p>}
                         </div>
                         <div className="grid gap-2">
-                          <Label htmlFor="phone1">Phone 1</Label>
+                          <Label htmlFor="phone1">{onboardingClient === "Transsion BFA" ? "Phone 1 (call)" : "Phone 1"}</Label>
                           <Input
                             id="phone1"
                             value={data.phone1}
@@ -715,7 +727,7 @@ const handleDownloadTemplate = () => {
                           {errors.phone1 && <p className="text-red-500 text-sm">{errors.phone1}</p>}
                         </div>
                         <div className="grid gap-2">
-                          <Label htmlFor="phone2">Phone 2</Label>
+                          <Label htmlFor="phone2">{onboardingClient === "Transsion BFA" ? "Phone 2 (WhatsApp)" : "Phone 2"}</Label>
                           <Input
                             id="phone2"
                             value={data.phone2}
@@ -785,36 +797,75 @@ const handleDownloadTemplate = () => {
                           />
                           {errors.contact && <p className="text-red-500 text-sm">{errors.contact}</p>}
                         </div>
-                        <div className="grid gap-2">
-                          <Label htmlFor="guarantor">Guarantor</Label>
-                          <Input
-                            id="guarantor"
-                            value={data.guarantor}
-                            onChange={(e) => setData("guarantor", e.target.value)}
-                            className="w-full"
-                          />
-                          {errors.guarantor && <p className="text-red-500 text-sm">{errors.guarantor}</p>}
-                        </div>
-                        <div className="grid gap-2">
-                          <Label htmlFor="contactgua">Contact (Guarantor)</Label>
-                          <Input
-                            id="contactgua"
-                            value={data.contactgua}
-                            onChange={(e) => setData("contactgua", e.target.value)}
-                            className="w-full"
-                          />
-                          {errors.contactgua && <p className="text-red-500 text-sm">{errors.contactgua}</p>}
-                        </div>
-                        <div className="grid gap-2">
-                          <Label htmlFor="gpsaddress">GPS Address</Label>
-                          <Input
-                            id="gpsaddress"
-                            value={data.gpsaddress}
-                            onChange={(e) => setData("gpsaddress", e.target.value)}
-                            className="w-full"
-                          />
-                          {errors.gpsaddress && <p className="text-red-500 text-sm">{errors.gpsaddress}</p>}
-                        </div>
+                        {onboardingClient === "Transsion BFA" ? (
+                          <>
+                            <div className="grid gap-2">
+                              <Label htmlFor="dependants">Dependants</Label>
+                              <Input
+                                id="dependants"
+                                type="number"
+                                min={0}
+                                value={data.dependants}
+                                onChange={(e) => setData("dependants", e.target.value)}
+                                className="w-full"
+                              />
+                              {errors.dependants && <p className="text-red-500 text-sm">{errors.dependants}</p>}
+                            </div>
+                            <div className="grid gap-2">
+                              <Label htmlFor="bankname">Bank Name</Label>
+                              <Input
+                                id="bankname"
+                                value={data.bankname}
+                                onChange={(e) => setData("bankname", e.target.value)}
+                                className="w-full"
+                              />
+                              {errors.bankname && <p className="text-red-500 text-sm">{errors.bankname}</p>}
+                            </div>
+                            <div className="grid gap-2">
+                              <Label htmlFor="rib">RIB</Label>
+                              <Input
+                                id="rib"
+                                value={data.rib}
+                                onChange={(e) => setData("rib", e.target.value)}
+                                className="w-full"
+                              />
+                              {errors.rib && <p className="text-red-500 text-sm">{errors.rib}</p>}
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="grid gap-2">
+                              <Label htmlFor="guarantor">Guarantor</Label>
+                              <Input
+                                id="guarantor"
+                                value={data.guarantor}
+                                onChange={(e) => setData("guarantor", e.target.value)}
+                                className="w-full"
+                              />
+                              {errors.guarantor && <p className="text-red-500 text-sm">{errors.guarantor}</p>}
+                            </div>
+                            <div className="grid gap-2">
+                              <Label htmlFor="contactgua">Contact (Guarantor)</Label>
+                              <Input
+                                id="contactgua"
+                                value={data.contactgua}
+                                onChange={(e) => setData("contactgua", e.target.value)}
+                                className="w-full"
+                              />
+                              {errors.contactgua && <p className="text-red-500 text-sm">{errors.contactgua}</p>}
+                            </div>
+                            <div className="grid gap-2">
+                              <Label htmlFor="gpsaddress">GPS Address</Label>
+                              <Input
+                                id="gpsaddress"
+                                value={data.gpsaddress}
+                                onChange={(e) => setData("gpsaddress", e.target.value)}
+                                className="w-full"
+                              />
+                              {errors.gpsaddress && <p className="text-red-500 text-sm">{errors.gpsaddress}</p>}
+                            </div>
+                          </>
+                        )}
                       </div>
                       <DialogFooter className="flex flex-col sm:flex-row sm:justify-end gap-2">
                         <Button type="button" onClick={() => console.log("Current form data:", data)}>

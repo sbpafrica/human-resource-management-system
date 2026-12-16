@@ -328,7 +328,7 @@ export function AppSidebar() {
         title: 'Transsion BFA',
         icon: Globe,
         children: [
-          { title: 'Employee Onboarding', href: '/employeeportal?client=Transsion%20BFA' },
+          { title: 'Employee Database', href: '/employeeportal?client=Transsion%20BFA' },
           { title: 'Employee Contact Details', href: '/transsion-bfa/contacts' },
           { title: 'General PIN Code', href: '/transsion-bfa/pins' },
           { title: 'Archived Employees', href: '/employeearchived' },

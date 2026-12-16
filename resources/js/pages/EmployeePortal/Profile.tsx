@@ -24,6 +24,7 @@ interface Employee {
   nextofkin: string | null;
   relation: string | null;
   contact: string | null;
+  dependants?: number | null;
   guarantor: string | null;
   contactgua: string | null;
   profilepic: string | null;
@@ -134,7 +135,12 @@ export default function Profile({ employee, bankDetail, petra, ssnit, flash }: P
     if (showToast) {
       const timeout = toastType === "error" ? 60000 : 3000;
       const timer = setTimeout(() => setShowToast(false), timeout);
-      return () => clearTimeout(timer);
+      const isBfaEmployee = ["transsion bfa", "transburkina", "tbfa"].some((alias) =>
+    (employee.company || "").toLowerCase().includes(alias)
+  );
+  const idLabel = isBfaEmployee ? "National ID" : "Ghana Card";
+
+  return () => clearTimeout(timer);
     }
   }, [showToast, toastType]);
 
@@ -149,6 +155,11 @@ export default function Profile({ employee, bankDetail, petra, ssnit, flash }: P
   const signatureUrl = employee.signature_url || (employee.signature && employee.signature !== "0" ? `/employeeportal/${employee.staffid}/image/signature` : null);
   const ghanaFrontUrl = employee.ghanafront_url || (employee.ghanafront && employee.ghanafront !== "0" ? `/employeeportal/${employee.staffid}/image/ghanafront` : null);
   const ghanaBackUrl = employee.ghanaback_url || (employee.ghanaback && employee.ghanaback !== "0" ? `/employeeportal/${employee.staffid}/image/ghanaback` : null);
+
+  const isBfaEmployee = ["transsion bfa", "transburkina", "tbfa"].some((alias) =>
+    (employee.company || "").toLowerCase().includes(alias)
+  );
+  const idLabel = isBfaEmployee ? "National ID" : "Ghana Card";
 
   return (
     <AppLayout breadcrumbs={breadcrumbs}>
@@ -237,7 +248,7 @@ export default function Profile({ employee, bankDetail, petra, ssnit, flash }: P
                   <span>{employee.nationality || "N/A"}</span>
                 </div>
                 <div className="flex justify-between border-b pb-1 text-gray-700">
-                  <span className="font-medium text-gray-500">Ghana Card:</span>
+                  <span className="font-medium text-gray-500">{idLabel}:</span>
                   <span className="font-mono text-xs">{employee.ghcard || "N/A"}</span>
                 </div>
                 <div className="flex justify-between text-gray-700">
@@ -368,6 +379,10 @@ export default function Profile({ employee, bankDetail, petra, ssnit, flash }: P
                   <span>{employee.contact || "N/A"}</span>
                 </div>
                 <div className="flex justify-between border-b pb-1 text-gray-700">
+                  <span className="font-medium text-gray-500">Dependants:</span>
+                  <span>{employee.dependants ?? "N/A"}</span>
+                </div>
+                <div className="flex justify-between border-b pb-1 text-gray-700">
                   <span className="font-medium text-gray-500">Guarantor:</span>
                   <span>{employee.guarantor || "N/A"}</span>
                 </div>
@@ -384,7 +399,7 @@ export default function Profile({ employee, bankDetail, petra, ssnit, flash }: P
                 <div className="h-8 w-8 rounded-full bg-purple-100 text-purple-700 flex items-center justify-center font-bold">
                   ✍
                 </div>
-                <CardTitle className="text-base font-semibold text-gray-800">Signature &amp; Ghana Card</CardTitle>
+                <CardTitle className="text-base font-semibold text-gray-800">Signature &amp; {idLabel}</CardTitle>
               </CardHeader>
               <CardContent className="pt-2">
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -423,12 +438,12 @@ export default function Profile({ employee, bankDetail, petra, ssnit, flash }: P
                   {/* Ghana Card Front Column */}
                   <div className="flex flex-col items-center justify-between p-4 bg-gray-50 border rounded-lg text-center min-h-[220px]">
                     <div className="w-full">
-                      <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Ghana Card Front</p>
+                      <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">{idLabel} Front</p>
                       <div className="h-32 flex items-center justify-center bg-white border border-dashed rounded p-2 overflow-hidden shadow-inner">
                         {ghanaFrontUrl ? (
                           <img
                             src={ghanaFrontUrl}
-                            alt="Ghana Card Front"
+                            alt={`${idLabel} Front`}
                             className="max-h-28 max-w-full object-contain rounded"
                           />
                         ) : (
@@ -437,7 +452,7 @@ export default function Profile({ employee, bankDetail, petra, ssnit, flash }: P
                       </div>
                     </div>
                     <div className="mt-3 w-full">
-                      <p className="text-xs text-gray-600 font-medium mb-1.5">Ghana Card Front</p>
+                      <p className="text-xs text-gray-600 font-medium mb-1.5">{idLabel} Front</p>
                       {ghanaFrontUrl ? (
                         <a
                           href={`/employeeportal/${employee.staffid}/download/ghanafront`}
@@ -454,12 +469,12 @@ export default function Profile({ employee, bankDetail, petra, ssnit, flash }: P
                   {/* Ghana Card Back Column */}
                   <div className="flex flex-col items-center justify-between p-4 bg-gray-50 border rounded-lg text-center min-h-[220px]">
                     <div className="w-full">
-                      <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Ghana Card Back</p>
+                      <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">{idLabel} Back</p>
                       <div className="h-32 flex items-center justify-center bg-white border border-dashed rounded p-2 overflow-hidden shadow-inner">
                         {ghanaBackUrl ? (
                           <img
                             src={ghanaBackUrl}
-                            alt="Ghana Card Back"
+                            alt={`${idLabel} Back`}
                             className="max-h-28 max-w-full object-contain rounded"
                           />
                         ) : (
@@ -468,7 +483,7 @@ export default function Profile({ employee, bankDetail, petra, ssnit, flash }: P
                       </div>
                     </div>
                     <div className="mt-3 w-full">
-                      <p className="text-xs text-gray-600 font-medium mb-1.5">Ghana Card Back</p>
+                      <p className="text-xs text-gray-600 font-medium mb-1.5">{idLabel} Back</p>
                       {ghanaBackUrl ? (
                         <a
                           href={`/employeeportal/${employee.staffid}/download/ghanaback`}

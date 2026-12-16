@@ -19,8 +19,10 @@ use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use PhpOffice\PhpSpreadsheet\Reader\Xlsx as XlsxReader;
 use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
+use PhpOffice\PhpSpreadsheet\Style\Fill;
 use Illuminate\Support\Facades\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class EmployeePortalController extends Controller
 {
@@ -175,6 +177,19 @@ class EmployeePortalController extends Controller
 
     // Paginate
     $employees = $query->paginate(10)->withQueryString();
+
+    if ($clientFilter === 'Transsion BFA' && Schema::hasTable('bfabank')) {
+        $staffIds = $employees->getCollection()->pluck('staffid')->filter()->values()->all();
+        $bankMap = !empty($staffIds)
+            ? DB::table('bfabank')->whereIn('staffida', $staffIds)->get()->keyBy('staffida')
+            : collect();
+        $employees->getCollection()->transform(function ($emp) use ($bankMap) {
+            $bank = $bankMap->get($emp->staffid);
+            $emp->bankname = $bank->bankname ?? null;
+            $emp->rib = $bank->accountnum ?? null;
+            return $emp;
+        });
+    }
 
     return Inertia::render('EmployeePortal/Index', [
         'employees'     => $employees,
@@ -370,6 +385,9 @@ class EmployeePortalController extends Controller
             'nextofkin' => ['nullable', 'string', 'max:150', 'no_french_accents'],
             'relation' => ['nullable', 'string', 'max:100', 'no_french_accents'],
             'contact' => ['nullable', 'string', 'max:20', 'no_french_accents'],
+            'dependants' => ['nullable', 'integer', 'min:0'],
+            'bankname' => ['nullable', 'string', 'max:255'],
+            'rib' => ['nullable', 'string', 'max:255'],
             'guarantor' => ['nullable', 'string', 'max:150', 'no_french_accents'],
             'contactgua' => ['nullable', 'string', 'max:20', 'no_french_accents'],
             'profilepic' => ['nullable', 'string', 'max:255'],
@@ -397,8 +415,23 @@ class EmployeePortalController extends Controller
         }
 
         $this->assertEmployeeClientAccess($request->user(), $request->input('company'));
-        Employee::create($request->all());
-        $isBfa = in_array(strtolower(trim((string) $request->input('company'))), ['transsion bfa', 'transburkina'], true);
+        $payload = $request->except(['bankname', 'rib']);
+        if (!Schema::hasColumn('newemployeedata', 'dependants')) {
+            unset($payload['dependants']);
+        }
+        $isBfa = $this->isBfaCompany($request->input('company'));
+        DB::transaction(function () use ($payload, $request, $isBfa) {
+            Employee::create($payload);
+            if ($isBfa) {
+                $this->syncBfaBankAndNationalId(
+                    (string) $request->input('staffid'),
+                    (string) $request->input('employeename'),
+                    $request->input('bankname'),
+                    $request->input('rib'),
+                    $request->input('ghcard')
+                );
+            }
+        });
         return redirect()->route('employeeportal.index', $isBfa ? ['client' => 'Transsion BFA'] : [])
             ->with('success', 'Employee created successfully.');
     }
@@ -434,6 +467,9 @@ class EmployeePortalController extends Controller
             'nextofkin' => ['nullable', 'string', 'max:150', 'no_french_accents'],
             'relation' => ['nullable', 'string', 'max:100', 'no_french_accents'],
             'contact' => ['nullable', 'string', 'max:20', 'no_french_accents'],
+            'dependants' => ['nullable', 'integer', 'min:0'],
+            'bankname' => ['nullable', 'string', 'max:255'],
+            'rib' => ['nullable', 'string', 'max:255'],
             'guarantor' => ['nullable', 'string', 'max:150', 'no_french_accents'],
             'contactgua' => ['nullable', 'string', 'max:20', 'no_french_accents'],
             'profilepic' => ['nullable', 'string', 'max:255'],
@@ -461,8 +497,23 @@ class EmployeePortalController extends Controller
         }
 
         $this->assertEmployeeClientAccess($request->user(), $request->input('company'));
-        $employee->update($request->all());
-        $isBfa = in_array(strtolower(trim((string) $request->input('company'))), ['transsion bfa', 'transburkina'], true);
+        $payload = $request->except(['bankname', 'rib']);
+        if (!Schema::hasColumn('newemployeedata', 'dependants')) {
+            unset($payload['dependants']);
+        }
+        $isBfa = $this->isBfaCompany($request->input('company'));
+        DB::transaction(function () use ($employee, $payload, $request, $isBfa) {
+            $employee->update($payload);
+            if ($isBfa) {
+                $this->syncBfaBankAndNationalId(
+                    (string) $request->input('staffid'),
+                    (string) $request->input('employeename'),
+                    $request->input('bankname'),
+                    $request->input('rib'),
+                    $request->input('ghcard')
+                );
+            }
+        });
         return redirect()->route('employeeportal.index', $isBfa ? ['client' => 'Transsion BFA'] : [])
             ->with('success', 'Employee updated successfully.');
     }
@@ -524,6 +575,10 @@ class EmployeePortalController extends Controller
             $query->orderBy($sort, $order);
             $employees = $query->get();
 
+            $user = $request->user();
+            $isBfa = ($user && !$user->is_super_admin && $user->can('view transsion bfa'))
+                || $this->isBfaCompany($request->input('client'));
+
             // Create spreadsheet
             $spreadsheet = new Spreadsheet();
             $sheet = $spreadsheet->getActiveSheet();
@@ -533,18 +588,18 @@ class EmployeePortalController extends Controller
             $sheet->setCellValue('D1', 'Shop');
             $sheet->setCellValue('E1', 'Position');
             $sheet->setCellValue('F1', 'Qualification');
-            $sheet->setCellValue('G1', 'Start Date');
+            $sheet->setCellValue('G1', $isBfa ? 'Employment Start Date' : 'Start Date');
             $sheet->setCellValue('H1', 'Date of Birth');
-            $sheet->setCellValue('I1', 'Ghana Card');
-            $sheet->setCellValue('J1', 'Phone 1');
-            $sheet->setCellValue('K1', 'Phone 2');
+            $sheet->setCellValue('I1', $isBfa ? 'National ID' : 'Ghana Card');
+            $sheet->setCellValue('J1', $isBfa ? 'Phone 1 (call)' : 'Phone 1');
+            $sheet->setCellValue('K1', $isBfa ? 'Phone 2 (WhatsApp)' : 'Phone 2');
             $sheet->setCellValue('L1', 'Gender');
             $sheet->setCellValue('M1', 'Nationality');
             $sheet->setCellValue('N1', 'Email');
             $sheet->setCellValue('O1', 'Next of Kin');
             $sheet->setCellValue('P1', 'Relation');
             $sheet->setCellValue('Q1', 'Contact');
-            $sheet->setCellValue('R1', 'Guarantor');
+            $sheet->setCellValue('R1', $isBfa ? 'Dependants' : 'Guarantor');
             $sheet->setCellValue('S1', 'Guarantor Contact');
             $sheet->setCellValue('T1', 'GPS Address');
 
@@ -568,7 +623,7 @@ class EmployeePortalController extends Controller
                 $sheet->setCellValue('O' . $row, $employee->nextofkin ?? 'N/A');
                 $sheet->setCellValue('P' . $row, $employee->relation ?? 'N/A');
                 $sheet->setCellValue('Q' . $row, $employee->contact ?? 'N/A');
-                $sheet->setCellValue('R' . $row, $employee->guarantor ?? 'N/A');
+                $sheet->setCellValue('R' . $row, $isBfa ? ($employee->dependants ?? 'N/A') : ($employee->guarantor ?? 'N/A'));
                 $sheet->setCellValue('S' . $row, $employee->contactgua ?? 'N/A');
                 $sheet->setCellValue('T' . $row, $employee->gpsaddress ?? 'N/A');
                 $row++;
@@ -719,10 +774,13 @@ public function bulkArchive(Request $request)
 }
 
 
- public function downloadTemplate()
+ public function downloadTemplate(Request $request)
     {
         try {
             Log::info('DownloadTemplate method called');
+            $user = $request->user();
+            $isBfa = ($user && !$user->is_super_admin && $user->can('view transsion bfa'))
+                || $this->isBfaCompany($request->input('client'));
 
             // Create template spreadsheet
             $spreadsheet = new Spreadsheet();
@@ -733,25 +791,25 @@ public function bulkArchive(Request $request)
             $sheet->setCellValue('D1', 'Shop');
             $sheet->setCellValue('E1', 'Position');
             $sheet->setCellValue('F1', 'Qualification');
-            $sheet->setCellValue('G1', 'Start Date');
+            $sheet->setCellValue('G1', $isBfa ? 'Employment Start Date' : 'Start Date');
             $sheet->setCellValue('H1', 'Date of Birth');
-            $sheet->setCellValue('I1', 'Ghana Card');
-            $sheet->setCellValue('J1', 'Phone 1');
-            $sheet->setCellValue('K1', 'Phone 2');
+            $sheet->setCellValue('I1', $isBfa ? 'National ID' : 'Ghana Card');
+            $sheet->setCellValue('J1', $isBfa ? 'Phone 1 (call)' : 'Phone 1');
+            $sheet->setCellValue('K1', $isBfa ? 'Phone 2 (WhatsApp)' : 'Phone 2');
             $sheet->setCellValue('L1', 'Gender');
             $sheet->setCellValue('M1', 'Nationality');
             $sheet->setCellValue('N1', 'Email');
             $sheet->setCellValue('O1', 'Next of Kin');
             $sheet->setCellValue('P1', 'Relation');
             $sheet->setCellValue('Q1', 'Contact');
-            $sheet->setCellValue('R1', 'Guarantor');
-            $sheet->setCellValue('S1', 'Guarantor Contact');
-            $sheet->setCellValue('T1', 'GPS Address');
+            $sheet->setCellValue('R1', $isBfa ? 'Dependants' : 'Guarantor');
+            $sheet->setCellValue('S1', $isBfa ? 'Bank Name' : 'Guarantor Contact');
+            $sheet->setCellValue('T1', $isBfa ? 'RIB' : 'GPS Address');
 
             // Add example row
             $sheet->setCellValue('A2', 'STF123');
             $sheet->setCellValue('B2', 'John Doe');
-            $sheet->setCellValue('C2', 'Company A');
+            $sheet->setCellValue('C2', $isBfa ? 'Transsion BFA' : 'Company A');
             $sheet->setCellValue('D2', 'Main Branch');
             $sheet->setCellValue('E2', 'Manager');
             $sheet->setCellValue('F2', 'Bachelor’s Degree');
@@ -766,13 +824,25 @@ public function bulkArchive(Request $request)
             $sheet->setCellValue('O2', 'Jane Doe');
             $sheet->setCellValue('P2', 'Sister');
             $sheet->setCellValue('Q2', '0987654321');
-            $sheet->setCellValue('R2', 'James Smith');
-            $sheet->setCellValue('S2', '1122334455');
-            $sheet->setCellValue('T2', 'GA-123-4567');
+            $sheet->setCellValue('R2', $isBfa ? 1 : 'James Smith');
+            $sheet->setCellValue('S2', $isBfa ? 'Coris Bank' : '1122334455');
+            $sheet->setCellValue('T2', $isBfa ? 'BF1234567890098765432123' : 'GA-123-4567');
+
+            if ($isBfa) {
+                $highlightStyle = [
+                    'fill' => [
+                        'fillType' => Fill::FILL_SOLID,
+                        'startColor' => ['argb' => 'FFFFFF00'],
+                    ],
+                ];
+                foreach (['G1', 'I1', 'J1:J2', 'K1', 'L1:L2', 'M1:M2', 'R1:R2', 'S1:S2', 'T1:T2'] as $range) {
+                    $sheet->getStyle($range)->applyFromArray($highlightStyle);
+                }
+            }
 
             // Save spreadsheet to temporary file
             $writer = new Xlsx($spreadsheet);
-            $fileName = 'employees_template.xlsx';
+            $fileName = $isBfa ? 'transsion_bfa_employees_template.xlsx' : 'employees_template.xlsx';
             $tempFile = tempnam(sys_get_temp_dir(), $fileName);
             if ($tempFile === false) {
                 Log::error('Failed to create temporary file for template');
@@ -820,6 +890,10 @@ public function bulkArchive(Request $request)
 
         try {
             $user = $request->user();
+            $isBfaContext = (!$user->is_super_admin && $user->can('view transsion bfa'))
+                || $this->isBfaCompany($request->input('client'));
+            $redirectParams = $isBfaContext ? ['client' => 'Transsion BFA'] : [];
+
             $allowedClientNames = $user->is_super_admin
                 ? Client::where('is_active', 1)->pluck('client_name')->toArray()
                 : $user->clients()->where('is_active', 1)->pluck('client_name')->toArray();
@@ -829,7 +903,13 @@ public function bulkArchive(Request $request)
             $spreadsheet = $reader->load($file->getRealPath());
             $sheet = $spreadsheet->getActiveSheet();
             $rows = $sheet->toArray();
-            array_shift($rows); // Remove header row
+            $headerRow = array_shift($rows) ?? []; // Remove header row
+            $normalizedHeaders = array_map(fn($h) => strtolower(trim((string)$h)), $headerRow);
+            $isBfaTemplate = $isBfaContext
+                || in_array('dependants', $normalizedHeaders, true)
+                || in_array('bank name', $normalizedHeaders, true)
+                || in_array('rib', $normalizedHeaders, true);
+            $hasDependantsColumn = Schema::hasColumn('newemployeedata', 'dependants');
 
             // Pre-load all existing staff IDs from database into a hash map for O(1) lookups
             $existingStaffIds = array_flip(
@@ -842,6 +922,8 @@ public function bulkArchive(Request $request)
             $seenStaffIdsInFile = [];
             $errors = [];
             $validRecords = [];
+            $bankRecords = [];
+            $nationalIdRecords = [];
 
             foreach ($rows as $index => $row) {
                 $rowNum = $index + 2;
@@ -875,9 +957,30 @@ public function bulkArchive(Request $request)
                 $nextofkin = !empty(trim((string)($row[14] ?? ''))) ? trim((string)$row[14]) : null;
                 $relation = !empty(trim((string)($row[15] ?? ''))) ? trim((string)$row[15]) : null;
                 $contact = !empty(trim((string)($row[16] ?? ''))) ? trim((string)$row[16]) : null;
-                $guarantor = !empty(trim((string)($row[17] ?? ''))) ? trim((string)$row[17]) : null;
-                $contactgua = !empty(trim((string)($row[18] ?? ''))) ? trim((string)$row[18]) : null;
-                $gpsaddress = !empty(trim((string)($row[19] ?? ''))) ? trim((string)$row[19]) : null;
+
+                $dependants = null;
+                $bankName = null;
+                $rib = null;
+                $guarantor = null;
+                $contactgua = null;
+                $gpsaddress = null;
+
+                if ($isBfaTemplate) {
+                    $rawDependants = trim((string)($row[17] ?? ''));
+                    if ($rawDependants !== '') {
+                        if (!is_numeric($rawDependants) || (int)$rawDependants < 0) {
+                            $errors[] = "Row {$rowNum}: Dependants must be a non-negative number.";
+                            continue;
+                        }
+                        $dependants = (int)$rawDependants;
+                    }
+                    $bankName = !empty(trim((string)($row[18] ?? ''))) ? trim((string)$row[18]) : null;
+                    $rib = !empty(trim((string)($row[19] ?? ''))) ? trim((string)$row[19]) : null;
+                } else {
+                    $guarantor = !empty(trim((string)($row[17] ?? ''))) ? trim((string)$row[17]) : null;
+                    $contactgua = !empty(trim((string)($row[18] ?? ''))) ? trim((string)$row[18]) : null;
+                    $gpsaddress = !empty(trim((string)($row[19] ?? ''))) ? trim((string)$row[19]) : null;
+                }
 
                 // 1. Staff ID Required & Duplication Checks (ONLY Staff ID is flagged for duplication)
                 if (empty($staffid)) {
@@ -952,7 +1055,7 @@ public function bulkArchive(Request $request)
                 }
 
                 // Staff details (Ghana Card, Email, Phone, etc.) are allowed to already exist in the system
-                $validRecords[] = [
+                $record = [
                     'staffid' => $staffid,
                     'employeename' => $employeename,
                     'company' => $company,
@@ -974,6 +1077,25 @@ public function bulkArchive(Request $request)
                     'contactgua' => $contactgua,
                     'gpsaddress' => $gpsaddress,
                 ];
+                if ($hasDependantsColumn) {
+                    $record['dependants'] = $dependants;
+                }
+                $validRecords[] = $record;
+
+                if ($isBfaTemplate && ($bankName !== null || $rib !== null)) {
+                    $bankRecords[] = [
+                        'staffida' => $staffid,
+                        'employname' => $employeename,
+                        'bankname' => $bankName ?? '',
+                        'accountnum' => $rib ?? '',
+                    ];
+                }
+                if ($isBfaTemplate && $ghcard !== null) {
+                    $nationalIdRecords[] = [
+                        'staffid' => $staffid,
+                        'national_id' => $ghcard,
+                    ];
+                }
             }
 
             if (!empty($errors)) {
@@ -981,23 +1103,96 @@ public function bulkArchive(Request $request)
                 $errorMsg = count($errors) > 10
                     ? implode(' | ', array_slice($errors, 0, 10)) . ' ...and ' . (count($errors) - 10) . ' more error(s).'
                     : implode(' | ', $errors);
-                return redirect()->route('employeeportal.index')->with('error', $errorMsg);
+                return redirect()->route('employeeportal.index', $redirectParams)->with('error', $errorMsg);
             }
 
             if (empty($validRecords)) {
-                return redirect()->route('employeeportal.index')->with('error', 'The uploaded file does not contain any valid employee records.');
+                return redirect()->route('employeeportal.index', $redirectParams)->with('error', 'The uploaded file does not contain any valid employee records.');
             }
 
-            DB::transaction(function () use ($validRecords) {
+            DB::transaction(function () use ($validRecords, $bankRecords, $nationalIdRecords) {
                 foreach (array_chunk($validRecords, 200) as $chunk) {
                     Employee::insert($chunk);
                 }
+
+                if (!empty($bankRecords) && Schema::hasTable('bfabank')) {
+                    foreach ($bankRecords as $bank) {
+                        DB::table('bfabank')->updateOrInsert(
+                            ['staffida' => $bank['staffida']],
+                            [
+                                'employname' => $bank['employname'],
+                                'bankname' => $bank['bankname'],
+                                'accountnum' => $bank['accountnum'],
+                            ]
+                        );
+                    }
+                }
+
+                if (!empty($nationalIdRecords) && Schema::hasTable('transsion_bfa_national_ids')) {
+                    $now = now();
+                    foreach ($nationalIdRecords as $nid) {
+                        $exists = DB::table('transsion_bfa_national_ids')
+                            ->where('staffid', $nid['staffid'])
+                            ->exists();
+                        if ($exists) {
+                            DB::table('transsion_bfa_national_ids')
+                                ->where('staffid', $nid['staffid'])
+                                ->update(['national_id' => $nid['national_id'], 'updated_at' => $now]);
+                        } else {
+                            DB::table('transsion_bfa_national_ids')->insert([
+                                'staffid' => $nid['staffid'],
+                                'national_id' => $nid['national_id'],
+                                'created_at' => $now,
+                                'updated_at' => $now,
+                            ]);
+                        }
+                    }
+                }
             });
 
-            return redirect()->route('employeeportal.index')->with('success', 'Successfully uploaded ' . count($validRecords) . ' employee(s).');
+            return redirect()->route('employeeportal.index', $redirectParams)->with('success', 'Successfully uploaded ' . count($validRecords) . ' employee(s).');
         } catch (\Exception $e) {
             Log::error('Bulk upload failed', ['error' => $e->getMessage()]);
-            return redirect()->route('employeeportal.index')->with('error', 'Failed to process the uploaded file: ' . $e->getMessage());
+            return redirect()->route('employeeportal.index', $redirectParams ?? [])->with('error', 'Failed to process the uploaded file: ' . $e->getMessage());
+        }
+    }
+
+    private function syncBfaBankAndNationalId(
+        string $staffid,
+        string $employeename,
+        ?string $bankname,
+        ?string $rib,
+        ?string $nationalId
+    ): void {
+        $bankname = trim((string) $bankname);
+        $rib = trim((string) $rib);
+        if (($bankname !== '' || $rib !== '') && Schema::hasTable('bfabank')) {
+            DB::table('bfabank')->updateOrInsert(
+                ['staffida' => $staffid],
+                [
+                    'employname' => $employeename,
+                    'bankname' => $bankname,
+                    'accountnum' => $rib,
+                ]
+            );
+        }
+
+        $nationalId = trim((string) $nationalId);
+        if ($nationalId !== '' && Schema::hasTable('transsion_bfa_national_ids')) {
+            $now = now();
+            $exists = DB::table('transsion_bfa_national_ids')->where('staffid', $staffid)->exists();
+            if ($exists) {
+                DB::table('transsion_bfa_national_ids')
+                    ->where('staffid', $staffid)
+                    ->update(['national_id' => $nationalId, 'updated_at' => $now]);
+            } else {
+                DB::table('transsion_bfa_national_ids')->insert([
+                    'staffid' => $staffid,
+                    'national_id' => $nationalId,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+            }
         }
     }
 
