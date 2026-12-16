@@ -34,6 +34,7 @@ interface Props {
   totalRecords: number;
   searchCount: number | null;
   clients: string[];
+  clientScope: "bfa" | "all";
   flash?: {
     success?: string;
     error?: string;
@@ -42,20 +43,54 @@ interface Props {
 
 interface ExtendedFormProps<T> extends InertiaFormProps<T> {}
 
-const breadcrumbs = [
-  { title: "Dashboard", href: "/dashboard" },
-  { title: "Database", href: "/employeeportal" },
-  { title: "Pin Code", href: "/employeepincode" },
-];
-
 export default function EmployeePinIndex({
   pins = { data: [], links: [] },
   filters = { search: "", sort: "id", order: "asc" },
   totalRecords = 0,
   searchCount = null,
   clients = [],
+  clientScope = "all",
   flash,
 }: Props) {
+  const bfaOnly = clientScope === "bfa";
+  const breadcrumbs = bfaOnly
+    ? [
+        { title: "Transsion BFA", href: "/transsion-bfa" },
+        { title: "General PIN Code", href: "/transsion-bfa/pins" },
+      ]
+    : [
+        { title: "Dashboard", href: "/dashboard" },
+        { title: "Database", href: "/employeeportal" },
+        { title: "Pin Code", href: "/employeepincode" },
+      ];
+  const pinRoute = (action: string, params: Record<string, string> = {}) => {
+    if (bfaOnly) {
+      const paths: Record<string, string> = {
+        index: "/transsion-bfa/pins",
+        store: "/transsion-bfa/pins",
+        "send-sms": "/transsion-bfa/pins/send-sms",
+        "bulk-destroy": "/transsion-bfa/pins/bulk-destroy",
+        "bulk-upload": "/transsion-bfa/pins/bulk-upload",
+        export: "/transsion-bfa/pins/export",
+        "download-template": "/transsion-bfa/pins/download-template",
+      };
+      const base = action === "destroy" ? `${paths.index}/${encodeURIComponent(params.staffid)}` : paths[action];
+      const query = action === "index" || action === "export" ? new URLSearchParams(params).toString() : "";
+      return query ? `${base}?${query}` : base;
+    }
+
+    const routeNames: Record<string, string> = {
+      index: "employeepincode.index",
+      store: "employeepincode.store",
+      "send-sms": "employeepincode.send-sms",
+      destroy: "employeepincode.destroy",
+      "bulk-destroy": "employeepincode.bulk-destroy",
+      "bulk-upload": "employeepincode.bulk-upload",
+      export: "employeepincode.export",
+      "download-template": "employeepincode.download-template",
+    };
+    return route(routeNames[action], params);
+  };
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [isSmsOpen, setIsSmsOpen] = useState(false);
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
@@ -77,7 +112,7 @@ export default function EmployeePinIndex({
   // Single Add Form
   const addForm = useForm({
     staffid: "",
-    shop: "",
+    shop: bfaOnly ? "Transsion BFA" : "",
   }) as ExtendedFormProps<{
     staffid: string;
     shop: string;
@@ -116,7 +151,7 @@ export default function EmployeePinIndex({
   // Search Debounce
   const debouncedSearch = useCallback(
     debounce((searchValue: string, sortValue: string, orderValue: string) => {
-      router.get(route("employeepincode.index", { search: searchValue, sort: sortValue, order: orderValue }), {}, {
+      router.get(pinRoute("index", { search: searchValue, sort: sortValue, order: orderValue }), {}, {
         preserveState: true,
         preserveScroll: true,
       });
@@ -155,7 +190,7 @@ export default function EmployeePinIndex({
     const newOrder = sort === column && order === "asc" ? "desc" : "asc";
     setSort(column);
     setOrder(newOrder);
-    router.get(route("employeepincode.index", { search, sort: column, order: newOrder }), {}, {
+    router.get(pinRoute("index", { search, sort: column, order: newOrder }), {}, {
       preserveState: true,
       preserveScroll: true,
     });
@@ -163,7 +198,7 @@ export default function EmployeePinIndex({
 
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    addForm.post(route("employeepincode.store"), {
+    addForm.post(pinRoute("store"), {
       onSuccess: () => {
         setIsAddOpen(false);
         addForm.reset();
@@ -173,7 +208,7 @@ export default function EmployeePinIndex({
 
   const handleSmsSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    smsForm.post(route("employeepincode.send-sms"), {
+    smsForm.post(pinRoute("send-sms"), {
       onSuccess: () => {
         setIsSmsOpen(false);
         smsForm.reset();
@@ -183,7 +218,7 @@ export default function EmployeePinIndex({
 
   const handleDeleteConfirm = () => {
     if (selectedStaffId) {
-      addForm.delete(route("employeepincode.destroy", selectedStaffId), {
+      addForm.delete(pinRoute("destroy", { staffid: selectedStaffId }), {
         onSuccess: () => {
           setIsDeleteOpen(false);
           setSelectedStaffId(null);
@@ -193,7 +228,7 @@ export default function EmployeePinIndex({
   };
 
   const handleBulkDeleteConfirm = () => {
-    bulkDeleteForm.post(route("employeepincode.bulk-destroy"), {
+    bulkDeleteForm.post(pinRoute("bulk-destroy"), {
       onSuccess: () => {
         setIsBulkDeleteOpen(false);
         setSelectedIds([]);
@@ -203,7 +238,7 @@ export default function EmployeePinIndex({
 
   const handleBulkUploadSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    bulkUploadForm.post(route("employeepincode.bulk-upload"), {
+    bulkUploadForm.post(pinRoute("bulk-upload"), {
       onSuccess: () => {
         setIsBulkUploadOpen(false);
         bulkUploadForm.reset();
@@ -228,11 +263,11 @@ export default function EmployeePinIndex({
   };
 
   const handleExport = () => {
-    window.location.href = route("employeepincode.export", { search, sort, order });
+    window.location.href = pinRoute("export", { search, sort, order });
   };
 
   const handleDownloadTemplate = () => {
-    window.location.href = route("employeepincode.download-template");
+    window.location.href = pinRoute("download-template");
   };
 
   const openSmsModal = (staffId: string) => {
@@ -275,7 +310,7 @@ export default function EmployeePinIndex({
             <div>
               <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-gray-900">
                 <Key className="h-6 w-6 text-primary" />
-                Employee PIN Codes
+                {bfaOnly ? "Transsion BFA PIN Codes" : "Employee PIN Codes"}
               </h1>
               <p className="text-sm text-gray-500">
                 Generate, manage, and dispatch 4-digit PIN codes for employee payslip access.
@@ -298,14 +333,14 @@ export default function EmployeePinIndex({
                 Export
               </Button>
 
-              <Button
+              {!bfaOnly && <Button
                 onClick={() => setIsResendInhouseOpen(true)}
                 variant="outline"
                 className="border-emerald-600 text-emerald-700 hover:bg-emerald-50"
               >
                 <Send className="mr-2 h-4 w-4" />
                 Resend Inhouse PINs
-              </Button>
+              </Button>}
 
               {selectedIds.length > 0 && (
                 <Button onClick={() => setIsBulkDeleteOpen(true)} variant="destructive">
@@ -468,7 +503,7 @@ export default function EmployeePinIndex({
 
               <div className="space-y-2">
                 <Label htmlFor="shop">Shop / Client *</Label>
-                {clients && clients.length > 0 ? (
+                {bfaOnly ? <Input id="shop" value="Transsion BFA" readOnly /> : clients && clients.length > 0 ? (
                   <Select
                     value={addForm.data.shop}
                     onValueChange={(val) => addForm.setData("shop", val)}
@@ -577,7 +612,9 @@ export default function EmployeePinIndex({
                 <p className="text-xs font-semibold text-gray-700">Spreadsheet Format Instructions:</p>
                 <ul className="text-xs text-muted-foreground list-disc pl-4 space-y-1">
                   <li>Column 1: <strong>StaffID</strong> (Required)</li>
-                  <li>Column 2: <strong>Shop Name</strong> (Required)</li>
+                  {bfaOnly
+                    ? <li>Imported PINs will be assigned to <strong>Transsion BFA</strong>.</li>
+                    : <li>Column 2: <strong>Shop Name</strong> (Required)</li>}
                   <li>Unique 4-digit PINs will be generated automatically for every valid employee.</li>
                 </ul>
 

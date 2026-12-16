@@ -78,6 +78,10 @@ class DashboardController extends Controller
                 return redirect()->route('receipts.index');
             }
 
+            if (!$isSuperAdmin && !$hasDashboardPerm && in_array('view transsion bfa', $userPermissions)) {
+                return redirect()->route('transsion-bfa.pay.index');
+            }
+
             return Inertia::render('dashboard', [
                 'complianceData'       => $this->getEmptyComplianceData(),
                 'clientSummary'        => [],

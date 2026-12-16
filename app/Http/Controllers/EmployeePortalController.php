@@ -24,9 +24,64 @@ use Illuminate\Support\Facades\DB;
 
 class EmployeePortalController extends Controller
 {
+    private function isBfaCompany(?string $company): bool
+    {
+        $normalized = strtolower(preg_replace('/[^a-z0-9]/i', '', (string) $company));
+        return str_contains($normalized, 'transsionbfa') || str_contains($normalized, 'transburkina') || $normalized === 'tbfa';
+    }
+
+    private function assertEmployeeClientAccess($user, ?string $company): void
+    {
+        if (!$user || $user->is_super_admin) return;
+        if ($user->can('view transsion bfa')) {
+            abort_unless($this->isBfaCompany($company), 403);
+            return;
+        }
+        if ($user->clients()->exists()) {
+            $allowed = $user->clients()->where('is_active', 1)->get()->contains(function ($client) use ($company) {
+                return collect([$client->client_name, $client->short_name, $client->client_dbname, $client->slug])
+                    ->filter()->contains(fn ($name) => strcasecmp((string) $name, trim((string) $company)) === 0);
+            });
+            abort_unless($allowed, 403);
+        }
+    }
+
+    private function scopedCompanyNames($user): ?array
+    {
+        if (!$user || $user->is_super_admin) return null;
+        if ($user->can('view transsion bfa')) {
+            return ['Transsion BFA', 'Transburkina', 'transburkina', 'transsion-bfa', 'tbfa'];
+        }
+        if (!$user->clients()->exists()) return null;
+        return $user->clients()->where('is_active', 1)->get()
+            ->flatMap(fn ($client) => [$client->client_name, $client->short_name, $client->client_dbname, $client->slug])
+            ->filter()->unique()->values()->all();
+    }
+
+    private function scopeEmployeesToUser($query, $user)
+    {
+        $names = $this->scopedCompanyNames($user);
+        if ($names === null) return $query;
+        if (empty($names)) return $query->whereRaw('1 = 0');
+        return $query->where(function ($q) use ($names) {
+            foreach ($names as $name) {
+                $q->orWhere('company', $name)->orWhere('shop', $name)
+                    ->orWhere('company', 'like', "%{$name}%")
+                    ->orWhere('shop', 'like', "%{$name}%");
+            }
+        });
+    }
+
     public function index(Request $request)
 {
     $user = $request->user();
+    $requestedClient = trim((string) $request->input('client', ''));
+    $clientFilter = in_array(strtolower($requestedClient), ['transsion bfa', 'transburkina'], true)
+        ? 'Transsion BFA'
+        : '';
+    if (!$user->is_super_admin && $user->can('view transsion bfa')) {
+        $clientFilter = 'Transsion BFA';
+    }
 
     $clientsQuery = ($user->is_super_admin || !$user->clients()->exists())
         ? Client::where('is_active', 1)
@@ -34,7 +89,27 @@ class EmployeePortalController extends Controller
 
     $clientNames = $clientsQuery->pluck('client_name')->toArray();
     $shortNames  = $clientsQuery->pluck('short_name')->toArray();
-    $allowedClientNames = array_values(array_unique(array_filter(array_merge($clientNames, $shortNames))));
+    $dbNames      = $clientsQuery->pluck('client_dbname')->toArray();
+    $allowedClientNames = array_values(array_unique(array_filter(array_merge($clientNames, $shortNames, $dbNames))));
+    $hasBfaAssignment = collect($allowedClientNames)->contains(function ($name) {
+        $normalized = strtolower(preg_replace('/[^a-z0-9]/i', '', (string) $name));
+        return str_contains($normalized, 'transsionbfa') || str_contains($normalized, 'transburkina') || $normalized === 'tbfa';
+    });
+    if ($hasBfaAssignment) {
+        $allowedClientNames = array_values(array_unique(array_merge($allowedClientNames, ['Transsion BFA', 'Transburkina', 'transburkina', 'transsion-bfa', 'tbfa'])));
+    }
+    if (!$user->is_super_admin && $user->can('view transsion bfa')) {
+        $allowedClientNames = array_values(array_unique(array_merge($allowedClientNames, ['Transsion BFA', 'Transburkina', 'transburkina', 'transsion-bfa', 'tbfa'])));
+    }
+
+    if ($clientFilter !== '' && !$user->is_super_admin && $user->clients()->exists()) {
+        $hasBfaAccess = collect($allowedClientNames)->contains(
+            fn ($name) => str_contains(strtolower((string) $name), 'transsion bfa')
+                || str_contains(strtolower((string) $name), 'transburkina')
+                || strtolower((string) $name) === 'tbfa'
+        );
+        abort_unless($hasBfaAccess, 403);
+    }
 
     // Build the query
     $query = Employee::query();
@@ -42,12 +117,29 @@ class EmployeePortalController extends Controller
     if (!$user->is_super_admin && $user->clients()->exists()) {
         if (!empty($allowedClientNames)) {
             $query->where(function ($q) use ($allowedClientNames) {
-                $q->whereIn('company', $allowedClientNames);
+                $q->whereIn('company', $allowedClientNames)
+                    ->orWhereIn('shop', $allowedClientNames);
                 foreach ($allowedClientNames as $cn) {
-                    $q->orWhere('company', 'like', "%{$cn}%");
+                    $q->orWhere('company', 'like', "%{$cn}%")
+                        ->orWhere('shop', 'like', "%{$cn}%");
                 }
             });
         }
+    }
+
+    // The Transsion BFA menu opens this shared employee workflow scoped to BFA.
+    // Accept known legacy labels because payroll data uses the Transburkina name.
+    if ($clientFilter !== '') {
+        $clientAliases = str_contains(strtolower($clientFilter), 'transsion bfa')
+            ? ['Transsion BFA', 'Transburkina', 'transburkina', 'transsion-bfa', 'Transburkina BFA', 'TBFA']
+            : [$clientFilter];
+        $query->where(function ($bfa) use ($clientAliases) {
+            foreach ($clientAliases as $alias) {
+                $like = '%' . strtolower($alias) . '%';
+                $bfa->orWhereRaw('LOWER(company) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(shop) LIKE ?', [$like]);
+            }
+        });
     }
 
     $totalRecords = $query->count();
@@ -77,6 +169,9 @@ class EmployeePortalController extends Controller
 
     // Clients for dropdown
     $clients = Client::where('is_active', 1)->orderBy('client_name')->pluck('client_name')->toArray();
+    if (str_contains(strtolower($clientFilter), 'transsion bfa') && !in_array('Transsion BFA', $clients, true)) {
+        $clients[] = 'Transsion BFA';
+    }
 
     // Paginate
     $employees = $query->paginate(10)->withQueryString();
@@ -87,7 +182,9 @@ class EmployeePortalController extends Controller
             'search' => $search ?? '',
             'sort'   => $sort,
             'order'  => $order,
+            'client' => $clientFilter,
         ],
+        'onboardingClient' => $clientFilter,
         'totalRecords'  => $totalRecords,
         'searchCount'   => $searchCount,
         'clients'       => $clients, // Only allowed clients in dropdown
@@ -97,13 +194,14 @@ class EmployeePortalController extends Controller
         ],
     ]);
 }
-    public function show($staffid)
+    public function show(Request $request, $staffid)
     {
         Log::info('Show called', ['staffid' => $staffid]);
 
         $employee = Employee::with(['bankDetail', 'petra', 'ssnit'])
             ->where('staffid', $staffid)
             ->firstOrFail();
+        $this->assertEmployeeClientAccess($request->user(), $employee->company);
 
         // Attach resolved image URLs
         $employee->profilepic_url = !empty($employee->profilepic) && $employee->profilepic !== '0'
@@ -137,7 +235,7 @@ class EmployeePortalController extends Controller
     /**
      * Stream/serve employee image with caching for the browser.
      */
-    public function serveImage($staffid, $type)
+    public function serveImage(Request $request, $staffid, $type)
     {
         $allowed = ['profilepic', 'signature', 'ghanafront', 'ghanaback'];
         if (!in_array($type, $allowed)) {
@@ -145,6 +243,7 @@ class EmployeePortalController extends Controller
         }
 
         $employee = Employee::where('staffid', $staffid)->firstOrFail();
+        $this->assertEmployeeClientAccess($request->user(), $employee->company);
         $filename = $employee->$type;
 
         if (empty($filename) || $filename === '0' || $filename === 'N/A') {
@@ -172,7 +271,7 @@ class EmployeePortalController extends Controller
     /**
      * Download card or signature as an attachment.
      */
-    public function downloadImage($staffid, $type)
+    public function downloadImage(Request $request, $staffid, $type)
     {
         $allowed = ['profilepic', 'signature', 'ghanafront', 'ghanaback'];
         if (!in_array($type, $allowed)) {
@@ -180,6 +279,7 @@ class EmployeePortalController extends Controller
         }
 
         $employee = Employee::where('staffid', $staffid)->firstOrFail();
+        $this->assertEmployeeClientAccess($request->user(), $employee->company);
         $filename = $employee->$type;
 
         if (empty($filename) || $filename === '0' || $filename === 'N/A') {
@@ -208,11 +308,12 @@ class EmployeePortalController extends Controller
     /**
      * Generate and download the complete Onboarding Form PDF.
      */
-    public function downloadOnboardingForm($staffid)
+    public function downloadOnboardingForm(Request $request, $staffid)
     {
         $employee = Employee::with(['bankDetail', 'petra', 'ssnit'])
             ->where('staffid', $staffid)
             ->firstOrFail();
+        $this->assertEmployeeClientAccess($request->user(), $employee->company);
 
         // Convert images to base64 for embedding in DomPDF
         $profilePicBase64 = EmployeeImageService::getBase64Image($employee->profilepic, 'profilepic');
@@ -281,6 +382,13 @@ class EmployeePortalController extends Controller
             'staffid.unique' => 'The Staff ID already exists in the database.',
         ];
 
+        if (in_array(strtolower(trim((string) $request->input('company'))), ['transsion bfa', 'transburkina'], true)) {
+            foreach ($rules as &$fieldRules) {
+                $fieldRules = array_values(array_filter($fieldRules, fn ($rule) => $rule !== 'no_french_accents'));
+            }
+            unset($fieldRules);
+        }
+
         $validator = Validator::make($request->all(), $rules, $messages);
 
         if ($validator->fails()) {
@@ -288,14 +396,18 @@ class EmployeePortalController extends Controller
             return redirect()->back()->withErrors($validator)->withInput()->with('error', 'Failed to create employee: ' . implode(' | ', $validator->errors()->all()));
         }
 
+        $this->assertEmployeeClientAccess($request->user(), $request->input('company'));
         Employee::create($request->all());
-        return redirect()->route('employeeportal.index')->with('success', 'Employee created successfully.');
+        $isBfa = in_array(strtolower(trim((string) $request->input('company'))), ['transsion bfa', 'transburkina'], true);
+        return redirect()->route('employeeportal.index', $isBfa ? ['client' => 'Transsion BFA'] : [])
+            ->with('success', 'Employee created successfully.');
     }
 
     public function update(Request $request, $staffid)
     {
         Log::info('Update called', ['staffid' => $staffid]);
         $employee = Employee::where('staffid', $staffid)->firstOrFail();
+        $this->assertEmployeeClientAccess($request->user(), $employee->company);
         Log::info('Record found', ['employee' => $employee->toArray()]);
 
         $rules = [
@@ -334,6 +446,13 @@ class EmployeePortalController extends Controller
             'staffid.unique' => 'The Staff ID already exists in the database.',
         ];
 
+        if (in_array(strtolower(trim((string) $request->input('company'))), ['transsion bfa', 'transburkina'], true)) {
+            foreach ($rules as &$fieldRules) {
+                $fieldRules = array_values(array_filter($fieldRules, fn ($rule) => $rule !== 'no_french_accents'));
+            }
+            unset($fieldRules);
+        }
+
         $validator = Validator::make($request->all(), $rules, $messages);
 
         if ($validator->fails()) {
@@ -341,14 +460,18 @@ class EmployeePortalController extends Controller
             return redirect()->back()->withErrors($validator)->withInput()->with('error', 'Failed to update employee: ' . implode(' | ', $validator->errors()->all()));
         }
 
+        $this->assertEmployeeClientAccess($request->user(), $request->input('company'));
         $employee->update($request->all());
-        return redirect()->route('employeeportal.index')->with('success', 'Employee updated successfully.');
+        $isBfa = in_array(strtolower(trim((string) $request->input('company'))), ['transsion bfa', 'transburkina'], true);
+        return redirect()->route('employeeportal.index', $isBfa ? ['client' => 'Transsion BFA'] : [])
+            ->with('success', 'Employee updated successfully.');
     }
 
-    public function destroy($staffid)
+    public function destroy(Request $request, $staffid)
     {
         Log::info('Destroy called', ['staffid' => $staffid]);
         $employee = Employee::where('staffid', $staffid)->firstOrFail();
+        $this->assertEmployeeClientAccess($request->user(), $employee->company);
         $employee->delete();
         return redirect()->route('employeeportal.index')->with('success', 'Employee deleted successfully.');
     }
@@ -363,7 +486,11 @@ class EmployeePortalController extends Controller
         $ids = $request->input('ids');
         Log::info('Bulk destroy called', ['ids' => $ids]);
 
-        $deletedCount = Employee::whereIn('staffid', $ids)->delete();
+        $employees = Employee::whereIn('staffid', $ids)->get();
+        foreach ($employees as $employee) {
+            $this->assertEmployeeClientAccess($request->user(), $employee->company);
+        }
+        $deletedCount = Employee::whereIn('staffid', $employees->pluck('staffid'))->delete();
 
         if ($deletedCount > 0) {
             return redirect()->route('employeeportal.index')->with('success', "Successfully deleted $deletedCount employee(s).");
@@ -386,7 +513,7 @@ class EmployeePortalController extends Controller
             $sort = $request->input('sort', 'employeename');
             $order = $request->input('order', 'asc');
 
-            $query = Employee::query();
+            $query = $this->scopeEmployeesToUser(Employee::query(), $request->user());
             if ($search) {
                 $query->where(function ($q) use ($search) {
                     $q->where('staffid', 'like', "%{$search}%")
@@ -486,11 +613,12 @@ class EmployeePortalController extends Controller
         }
     }
 
-public function archive($staffid)
+public function archive(Request $request, $staffid)
 {
     Log::info('Archive called', ['staffid' => $staffid]);
 
     $employee = Employee::where('staffid', $staffid)->firstOrFail();
+    $this->assertEmployeeClientAccess($request->user(), $employee->company);
 
     // Guard: only insert into archive if not already there
     $alreadyArchived = ArchivedEmployee::where('staffid', $staffid)->exists();
@@ -544,6 +672,9 @@ public function bulkArchive(Request $request)
     Log::info('Bulk archive called', ['ids' => $ids]);
 
     $employees = Employee::whereIn('staffid', $ids)->get();
+    foreach ($employees as $employee) {
+        $this->assertEmployeeClientAccess($request->user(), $employee->company);
+    }
     $archivedCount = 0;
 
     foreach ($employees as $employee) {
@@ -777,7 +908,12 @@ public function bulkArchive(Request $request)
                 }
 
                 // 3. Client permission check
-                if (!$user->is_super_admin && !in_array($company, $allowedClientNames)) {
+                $bfaOnlyUser = !$user->is_super_admin && $user->can('view transsion bfa');
+                if ($bfaOnlyUser && !$this->isBfaCompany($company)) {
+                    $errors[] = "Row {$rowNum}: Transsion BFA users can only onboard BFA employees.";
+                    continue;
+                }
+                if (!$bfaOnlyUser && !$user->is_super_admin && !in_array($company, $allowedClientNames)) {
                     $errors[] = "Row {$rowNum}: You do not have permission to upload employees for client '{$company}'.";
                     continue;
                 }
@@ -805,7 +941,7 @@ public function bulkArchive(Request $request)
 
                 $hasAccentError = false;
                 foreach ($fieldsToCheck as $fieldName => $fieldVal) {
-                    if ($fieldVal && preg_match('/[ÂÊÎÔÛâêîôû]/u', $fieldVal)) {
+                    if (!$bfaOnlyUser && $fieldVal && preg_match('/[ÂÊÎÔÛâêîôû]/u', $fieldVal)) {
                         $errors[] = "Row {$rowNum}: French accented characters (Â, Ê, Î, Ô, Û, â, ê, î, ô, û) are not allowed in {$fieldName}.";
                         $hasAccentError = true;
                         break;

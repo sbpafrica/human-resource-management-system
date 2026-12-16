@@ -18,8 +18,17 @@ use PhpOffice\PhpSpreadsheet\IOFactory;
 
 class SalaryPaymentController extends Controller
 {
+    private function authorizeBfaClient(Request $request, string $clientIdentifier): void
+    {
+        if (preg_match('/transsion[\s_-]*bfa|transburkina|tbfa/i', $clientIdentifier)) {
+            $user = $request->user();
+            abort_unless($user && ($user->is_super_admin || $user->can('view transsion bfa')), 403);
+        }
+    }
+
     public function index(Request $request, $client_dbname)
     {
+        $this->authorizeBfaClient($request, (string) $client_dbname);
         $client = Client::where('client_dbname', $client_dbname)
             ->orWhere('slug', $client_dbname)
             ->firstOrFail();
@@ -95,6 +104,7 @@ class SalaryPaymentController extends Controller
 
     public function export(Request $request, $client_dbname)
     {
+        $this->authorizeBfaClient($request, (string) $client_dbname);
         try {
             $client = Client::where('client_dbname', $client_dbname)
                 ->orWhere('slug', $client_dbname)
@@ -157,6 +167,7 @@ class SalaryPaymentController extends Controller
     // FULLY DYNAMIC UPLOAD — EXPECTS EXACT TEMPLATE HEADERS
     public function upload(Request $request, $client_dbname)
     {
+        $this->authorizeBfaClient($request, (string) $client_dbname);
         $request->validate([
             'file'  => ['required', 'file', 'extensions:xlsx,xls,csv,ods', 'max:10240'],
             'month' => ['required', 'date_format:Y-m'],
@@ -549,6 +560,7 @@ MonthlySalary::forClient($client_dbname, $selectedMonth);
 
     public function delete(Request $request, $client_dbname)
     {
+        $this->authorizeBfaClient($request, (string) $client_dbname);
         $client = Client::where('client_dbname', $client_dbname)
             ->orWhere('slug', $client_dbname)
             ->firstOrFail();
@@ -565,8 +577,9 @@ MonthlySalary::forClient($client_dbname, $selectedMonth);
         return redirect()->back()->with('error', 'No records found.');
     }
 
-    public function downloadTemplate($client_dbname)
+    public function downloadTemplate(Request $request, $client_dbname)
     {
+        $this->authorizeBfaClient($request, (string) $client_dbname);
         $client = Client::where('client_dbname', $client_dbname)
             ->orWhere('slug', $client_dbname)
             ->firstOrFail();

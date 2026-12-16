@@ -79,24 +79,30 @@ interface Props {
   };
   totalRecords?: number;
   searchCount?: number | null;
+  clientScope?: "bfa" | "transsion";
   flash?: {
     success?: string;
     error?: string;
   };
 }
 
-const breadcrumbs = [
-  { title: "Good Ease", href: "/transsion" },
-  { title: "Contract Renewals", href: "/transsion/contract-renewals" },
-];
-
 export default function TranssionContractRenewalsIndex({
   renewals,
   filters,
   totalRecords = 0,
   searchCount = null,
+  clientScope = "transsion",
   flash,
 }: Props) {
+  const isBfa = clientScope === "bfa";
+  const renewalRoute = (action: string, id?: string | number) => {
+    const name = `${isBfa ? "transsion-bfa" : "transsion"}.contract-renewals.${action}`;
+    return id === undefined ? route(name) : route(name, id);
+  };
+  const breadcrumbs = [
+    { title: isBfa ? "Transsion BFA" : "Good Ease", href: isBfa ? "/transsion-bfa" : "/transsion" },
+    { title: "Contract Renewals", href: isBfa ? "/transsion-bfa/contract-renewals" : "/transsion/contract-renewals" },
+  ];
   const [search, setSearch] = useState(filters?.search ?? "");
 
   const currentSort = filters?.sort ?? "issuedate";
@@ -154,7 +160,7 @@ export default function TranssionContractRenewalsIndex({
   // Search debounce
   const debouncedUpdate = debounce((newSearch: string) => {
     router.get(
-      route("transsion.contract-renewals.index"),
+      renewalRoute("index"),
       { search: newSearch, sort: currentSort, order: currentOrder },
       { preserveState: true, preserveScroll: true, replace: true }
     );
@@ -188,7 +194,7 @@ export default function TranssionContractRenewalsIndex({
   const handleSort = (column: string) => {
     const newOrder = currentSort === column && currentOrder === "asc" ? "desc" : "asc";
     router.get(
-      route("transsion.contract-renewals.index"),
+      renewalRoute("index"),
       { search, sort: column, order: newOrder },
       { preserveState: true, preserveScroll: true }
     );
@@ -214,7 +220,7 @@ export default function TranssionContractRenewalsIndex({
       setShowToast(true);
       return;
     }
-    window.open(route("transsion.contract-renewals.download", contractId), "_blank");
+    window.open(renewalRoute("download", contractId), "_blank");
   };
 
   const handleActivate = (contractId: number) => {
@@ -226,7 +232,7 @@ export default function TranssionContractRenewalsIndex({
     }
 
     router.patch(
-      `/transsion/contract-renewals/${contractId}/activate`,
+      renewalRoute("activate", contractId),
       {},
       {
         preserveScroll: true,
@@ -251,7 +257,7 @@ export default function TranssionContractRenewalsIndex({
 
   const confirmDelete = () => {
     if (deleteId) {
-      router.delete(route("transsion.contract-renewals.destroy", deleteId), {
+      router.delete(renewalRoute("destroy", deleteId), {
         onSuccess: () => setIsDeleteOpen(false),
       });
     }
@@ -259,7 +265,7 @@ export default function TranssionContractRenewalsIndex({
 
   const handleBulkSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    bulkForm.post(route("transsion.contract-renewals.bulk-upload"), {
+    bulkForm.post(renewalRoute("bulk-upload"), {
       forceFormData: true,
       onSuccess: () => {
         setIsBulkOpen(false);
@@ -270,7 +276,7 @@ export default function TranssionContractRenewalsIndex({
 
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    createForm.post(route("transsion.contract-renewals.store"), {
+    createForm.post(renewalRoute("store"), {
       onSuccess: () => setIsCreateOpen(false),
     });
   };
@@ -302,19 +308,19 @@ export default function TranssionContractRenewalsIndex({
   const handleEditSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (editingRenewal) {
-      editForm.put(route("transsion.contract-renewals.update", editingRenewal.contract_id), {
+      editForm.put(renewalRoute("update", editingRenewal.contract_id), {
         onSuccess: () => setIsEditOpen(false),
       });
     }
   };
 
   const handleDownloadTemplate = () => {
-    window.location.href = route("transsion.contract-renewals.download-template");
+    window.location.href = renewalRoute("download-template");
   };
 
   return (
     <AppLayout breadcrumbs={breadcrumbs}>
-      <Head title="Good Ease Contract Renewals" />
+      <Head title={`${isBfa ? "Transsion BFA" : "Good Ease"} Contract Renewals`} />
 
       {/* Toast */}
       {showToast && (
@@ -330,7 +336,7 @@ export default function TranssionContractRenewalsIndex({
 
       <div className="flex h-full flex-1 flex-col gap-4 rounded-xl p-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <h1 className="text-2xl font-bold">Good Ease Contract Renewals</h1>
+          <h1 className="text-2xl font-bold">{isBfa ? "Transsion BFA" : "Good Ease"} Contract Renewals</h1>
 
           <div className="flex flex-col sm:flex-row gap-4">
             <Input
@@ -372,7 +378,7 @@ export default function TranssionContractRenewalsIndex({
             {viewRenewal ? (
               viewRenewal.contract_id ? (
                 <iframe
-                  src={`${route("transsion.contract-renewals.download", viewRenewal.contract_id)}?no_signature=1`}
+                  src={`${renewalRoute("download", viewRenewal.contract_id)}?no_signature=1`}
                   className="w-full h-full border-0 rounded"
                   title="Renewal Preview"
                   onError={() => {
@@ -663,7 +669,7 @@ export default function TranssionContractRenewalsIndex({
 
         <Card>
           <CardHeader>
-            <CardTitle>Good Ease Contract Renewals</CardTitle>
+            <CardTitle>{isBfa ? "Transsion BFA" : "Good Ease"} Contract Renewals</CardTitle>
             <div className="text-sm text-muted-foreground">
               {searchCount !== null && searchCount !== undefined
                 ? `Showing ${searchCount} of ${totalRecords || renewals.total || renewals.data.length} records matching your search`

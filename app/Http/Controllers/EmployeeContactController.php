@@ -13,9 +13,80 @@ use PhpOffice\PhpSpreadsheet\Reader\Xlsx as XlsxReader;
 
 class EmployeeContactController extends Controller
 {
+    private function isBfaOnlyRequest(Request $request): bool
+    {
+        $bfaOnly = $request->routeIs('transsion-bfa.contacts.*');
+        if ($bfaOnly) {
+            $user = $request->user();
+            abort_unless($user && ($user->is_super_admin || $user->can('view transsion bfa')), 403);
+        }
+        return $bfaOnly;
+    }
+
+    private function bfaClientNames(): array
+    {
+        return ['Transsion BFA', 'Transburkina', 'transburkina', 'transsion-bfa', 'tbfa'];
+    }
+
+    private function indexRoute(Request $request): string
+    {
+        return $this->isBfaOnlyRequest($request) ? 'transsion-bfa.contacts.index' : 'employeecontact.index';
+    }
+
+    private function allowedClientNames($user, bool $bfaOnly = false): ?array
+    {
+        if ($bfaOnly) {
+            abort_unless($user && ($user->is_super_admin || $user->can('view transsion bfa')), 403);
+            return $this->bfaClientNames();
+        }
+
+        if ($user->is_super_admin) {
+            return null;
+        }
+
+        if ($user->can('view transsion bfa')) {
+            return $this->bfaClientNames();
+        }
+
+        if (!$user->clients()->exists()) {
+            return null;
+        }
+
+        $names = $user->clients()->where('is_active', 1)->get()
+            ->flatMap(fn ($client) => [$client->client_name, $client->short_name, $client->client_dbname])
+            ->filter()->unique()->values()->all();
+        $hasBfaClient = collect($names)->contains(function ($name) {
+            $normalized = strtolower(preg_replace('/[^a-z0-9]/i', '', (string) $name));
+            return str_contains($normalized, 'transsionbfa') || str_contains($normalized, 'transburkina') || $normalized === 'tbfa';
+        });
+        return $hasBfaClient ? array_values(array_unique(array_merge($names, ['Transsion BFA', 'Transburkina', 'transburkina', 'transsion-bfa', 'tbfa']))) : $names;
+    }
+
+    private function assertAllowedShop($user, string $shop, bool $bfaOnly = false): void
+    {
+        $names = $this->allowedClientNames($user, $bfaOnly);
+        if ($names !== null) {
+            abort_unless(collect($names)->contains(fn ($name) => strcasecmp((string) $name, $shop) === 0), 403);
+        }
+    }
+
+    private function scopeContactsToUser($query, $user, bool $bfaOnly = false)
+    {
+        $names = $this->allowedClientNames($user, $bfaOnly);
+        if ($names === null) return $query;
+        if (empty($names)) return $query->whereRaw('1 = 0');
+
+        return $query->where(function ($q) use ($names) {
+            foreach ($names as $name) {
+                $q->orWhere('shop', $name)->orWhere('shop', 'like', "%{$name}%");
+            }
+        });
+    }
+
     public function index(Request $request)
     {
         $user = $request->user();
+        $bfaOnly = $this->isBfaOnlyRequest($request);
 
         // Allowed clients logic via DB builder
         $clientsQuery = ($user->is_super_admin || !$user->clients()->exists())
@@ -28,23 +99,19 @@ class EmployeeContactController extends Controller
         $allowedClients = $clientsQuery->get();
         $clientNames = $allowedClients->pluck('client_name')->toArray();
         $shortNames  = $allowedClients->pluck('short_name')->toArray();
-        $allowedClientNames = array_values(array_unique(array_filter(array_merge($clientNames, $shortNames))));
-
-        $query = DB::table('employeecontact');
-
-        if (!$user->is_super_admin && DB::table('user_client')->where('user_id', $user->id)->exists()) {
-            if (!empty($allowedClientNames)) {
-                $query->where(function ($q) use ($allowedClientNames) {
-                    $q->whereIn('shop', $allowedClientNames);
-                    foreach ($allowedClientNames as $cn) {
-                        $q->orWhere('shop', 'like', "%{$cn}%");
-                    }
-                });
-            } else {
-                // User has client restrictions but no active clients
-                $query->whereRaw('1 = 0');
-            }
+        $dbNames      = $allowedClients->pluck('client_dbname')->toArray();
+        $allowedClientNames = array_values(array_unique(array_filter(array_merge($clientNames, $shortNames, $dbNames))));
+        $userClientNames = $this->allowedClientNames($user, $bfaOnly);
+        if ($userClientNames !== null) {
+            $allowedClientNames = $userClientNames;
+            $clientNames = array_values(array_filter($clientNames, fn ($name) =>
+                collect($userClientNames)->contains(fn ($allowed) => strcasecmp((string) $allowed, (string) $name) === 0)
+            ));
+            if (empty($clientNames) && $user->can('view transsion bfa')) $clientNames = ['Transsion BFA'];
         }
+
+        $query = $this->scopeContactsToUser(DB::table('employeecontact'), $user, $bfaOnly);
+        if ($bfaOnly) $clientNames = ['Transsion BFA'];
 
         $totalRecords = $query->count();
         $searchCount = null;
@@ -87,6 +154,7 @@ class EmployeeContactController extends Controller
             'totalRecords' => $totalRecords,
             'searchCount' => $searchCount,
             'clients' => $clientNames, // Pass full client names for the dropdown
+            'clientScope' => $bfaOnly ? 'bfa' : 'all',
             'flash' => [
                 'success' => session('success'),
                 'error' => session('error'),
@@ -96,11 +164,15 @@ class EmployeeContactController extends Controller
 
     public function store(Request $request)
     {
+        $bfaOnly = $this->isBfaOnlyRequest($request);
+        if ($bfaOnly) $request->merge(['shop' => 'Transsion BFA']);
+        $shopName = strtolower(trim((string) ($bfaOnly ? 'Transsion BFA' : $request->input('shop'))));
+        $phoneMaxLength = str_contains($shopName, 'transsion bfa') || str_contains($shopName, 'transburkina') ? 20 : 10;
         $validator = Validator::make($request->all(), [
             'staffid' => 'required|string|max:255',
             'name'    => 'required|string|max:255',
             'shop'    => 'required|string|max:255',
-            'phone'   => 'required|string|max:10',
+            'phone'   => "required|string|max:{$phoneMaxLength}",
         ]);
 
         if ($validator->fails()) {
@@ -117,17 +189,20 @@ class EmployeeContactController extends Controller
             return redirect()->back()->with('error', 'Error: Phone Number already exists.');
         }
 
+        $shop = $bfaOnly ? 'Transsion BFA' : (string) $request->shop;
+        $this->assertAllowedShop($request->user(), $shop, $bfaOnly);
+
         try {
             DB::table('employeecontact')->insert([
                 'staffid'    => $request->staffid,
                 'name'       => $request->name,
-                'shop'       => $request->shop,
+                'shop'       => $shop,
                 'phone'      => $request->phone,
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
 
-            return redirect()->route('employeecontact.index')->with('success', 'New employee contact added successfully!');
+            return redirect()->route($this->indexRoute($request))->with('success', 'New employee contact added successfully!');
         } catch (\Exception $e) {
             Log::error('Error adding employee contact', ['error' => $e->getMessage()]);
             return redirect()->back()->with('error', 'Error: Could not add the employee. Please try again.');
@@ -136,15 +211,25 @@ class EmployeeContactController extends Controller
 
     public function update(Request $request, $staffid)
     {
+        $bfaOnly = $this->isBfaOnlyRequest($request);
+        if ($bfaOnly) $request->merge(['shop' => 'Transsion BFA']);
+        $shopName = strtolower(trim((string) ($bfaOnly ? 'Transsion BFA' : $request->input('shop'))));
+        $phoneMaxLength = str_contains($shopName, 'transsion bfa') || str_contains($shopName, 'transburkina') ? 20 : 10;
         $validator = Validator::make($request->all(), [
             'name'  => 'required|string|max:255',
             'shop'  => 'required|string|max:255',
-            'phone' => 'required|string|max:10',
+            'phone' => "required|string|max:{$phoneMaxLength}",
         ]);
 
         if ($validator->fails()) {
             return redirect()->back()->with('error', $validator->errors()->first());
         }
+
+        $existing = DB::table('employeecontact')->where('staffid', $staffid)->first();
+        abort_unless($existing, 404);
+        $this->assertAllowedShop($request->user(), (string) $existing->shop, $bfaOnly);
+        $shop = $bfaOnly ? 'Transsion BFA' : (string) $request->shop;
+        $this->assertAllowedShop($request->user(), $shop, $bfaOnly);
 
         // Check phone uniqueness ignoring current staffid
         $phoneCheck = DB::table('employeecontact')
@@ -161,13 +246,13 @@ class EmployeeContactController extends Controller
                 ->where('staffid', $staffid)
                 ->update([
                     'name'       => $request->name,
-                    'shop'       => $request->shop,
+                    'shop'       => $shop,
                     'phone'      => $request->phone,
                     'updated_at' => now(),
                 ]);
 
             if ($updated) {
-                return redirect()->route('employeecontact.index')->with('success', 'Employee contact details updated successfully!');
+                return redirect()->route($this->indexRoute($request))->with('success', 'Employee contact details updated successfully!');
             }
             
             return redirect()->back()->with('error', 'Employee not found.');
@@ -177,12 +262,17 @@ class EmployeeContactController extends Controller
         }
     }
 
-    public function destroy($staffid)
+    public function destroy(Request $request, $staffid)
     {
+        $bfaOnly = $this->isBfaOnlyRequest($request);
         try {
-            $deleted = DB::table('employeecontact')->where('staffid', $staffid)->delete();
+            $query = DB::table('employeecontact')->where('staffid', $staffid);
+            $existing = $query->first();
+            abort_unless($existing, 404);
+            $this->assertAllowedShop($request->user(), (string) $existing->shop, $bfaOnly);
+            $deleted = $query->delete();
             if ($deleted) {
-                return redirect()->route('employeecontact.index')->with('success', 'Employee contact deleted successfully!');
+                return redirect()->route($this->indexRoute($request))->with('success', 'Employee contact deleted successfully!');
             }
             return redirect()->back()->with('error', 'Employee not found.');
         } catch (\Exception $e) {
@@ -193,14 +283,17 @@ class EmployeeContactController extends Controller
 
     public function bulkDestroy(Request $request)
     {
+        $bfaOnly = $this->isBfaOnlyRequest($request);
         $request->validate([
             'staffids' => 'required|array',
             'staffids.*' => 'string'
         ]);
 
         try {
-            DB::table('employeecontact')->whereIn('staffid', $request->staffids)->delete();
-            return redirect()->route('employeecontact.index')->with('success', 'Selected contacts deleted successfully!');
+            $query = DB::table('employeecontact')->whereIn('staffid', $request->staffids);
+            $this->scopeContactsToUser($query, $request->user(), $bfaOnly);
+            $query->delete();
+            return redirect()->route($this->indexRoute($request))->with('success', 'Selected contacts deleted successfully!');
         } catch (\Exception $e) {
             Log::error('Error bulk deleting contacts', ['error' => $e->getMessage()]);
             return redirect()->back()->with('error', 'Error deleting selected contacts.');
@@ -210,33 +303,11 @@ class EmployeeContactController extends Controller
     public function export(Request $request)
     {
         $user = $request->user();
-
-        $clientsQuery = ($user->is_super_admin || !$user->clients()->exists())
-            ? DB::table('client')->where('is_active', 1)
-            : DB::table('client')
-                ->join('user_client', 'client.id', '=', 'user_client.client_id')
-                ->where('user_client.user_id', $user->id)
-                ->where('client.is_active', 1);
-
-        $allowedClients = $clientsQuery->get();
-        $clientNames = $allowedClients->pluck('client_name')->toArray();
-        $shortNames  = $allowedClients->pluck('short_name')->toArray();
-        $allowedClientNames = array_values(array_unique(array_filter(array_merge($clientNames, $shortNames))));
-
-        $query = DB::table('employeecontact');
-
-        if (!$user->is_super_admin && DB::table('user_client')->where('user_id', $user->id)->exists()) {
-            if (!empty($allowedClientNames)) {
-                $query->where(function ($q) use ($allowedClientNames) {
-                    $q->whereIn('shop', $allowedClientNames);
-                    foreach ($allowedClientNames as $cn) {
-                        $q->orWhere('shop', 'like', "%{$cn}%");
-                    }
-                });
-            } else {
-                $query->whereRaw('1 = 0');
-            }
-        }
+        $query = $this->scopeContactsToUser(
+            DB::table('employeecontact'),
+            $user,
+            $this->isBfaOnlyRequest($request)
+        );
 
         if ($search = $request->input('search')) {
             $query->where(function ($q) use ($search) {
@@ -292,8 +363,9 @@ class EmployeeContactController extends Controller
         ])->deleteFileAfterSend(true);
     }
 
-    public function downloadTemplate()
+    public function downloadTemplate(Request $request)
     {
+        $bfaOnly = $this->isBfaOnlyRequest($request);
         $spreadsheet = new Spreadsheet();
         $sheet = $spreadsheet->getActiveSheet();
         $sheet->setCellValue('A1', 'Staff ID');
@@ -304,7 +376,7 @@ class EmployeeContactController extends Controller
         // Example row
         $sheet->setCellValue('A2', 'STF123');
         $sheet->setCellValue('B2', 'John Doe');
-        $sheet->setCellValue('C2', 'Company A');
+        $sheet->setCellValue('C2', $bfaOnly ? 'Transsion BFA' : 'Company A');
         $sheet->setCellValue('D2', '0241234567');
 
         $writer = new Xlsx($spreadsheet);
@@ -320,6 +392,7 @@ class EmployeeContactController extends Controller
 
     public function bulkUpload(Request $request)
     {
+        $bfaOnly = $this->isBfaOnlyRequest($request);
         $request->validate([
             'file' => ['required', 'file', 'extensions:xlsx,xls,csv,ods', 'max:2048'],
         ]);
@@ -335,7 +408,11 @@ class EmployeeContactController extends Controller
                 ->where('user_client.user_id', $user->id)
                 ->where('client.is_active', 1);
 
-        $allowedClientNames = $clientsQuery->pluck('client_name')->toArray();
+        $allowedClientNames = $clientsQuery->get()
+            ->flatMap(fn ($client) => [$client->client_name, $client->short_name, $client->client_dbname])
+            ->filter()->unique()->values()->all();
+        $userClientNames = $this->allowedClientNames($user, $bfaOnly);
+        if ($userClientNames !== null) $allowedClientNames = $userClientNames;
 
         try {
             $file = $request->file('file');
@@ -369,7 +446,7 @@ class EmployeeContactController extends Controller
 
                 $staffid = trim($row[0] ?? '');
                 $name    = trim($row[1] ?? '');
-                $shop    = trim($row[2] ?? '');
+                $shop    = $bfaOnly ? 'Transsion BFA' : trim($row[2] ?? '');
 
                 $rawPhone = $row[3] ?? '';
                 $cleanedPhone = preg_replace('/^\'+/', '', trim((string)$rawPhone));
@@ -407,7 +484,9 @@ class EmployeeContactController extends Controller
                     }
                 }
 
-                if (!$user->is_super_admin && !in_array($data['shop'], $allowedClientNames)) {
+                if ($bfaOnly) {
+                    $data['shop'] = 'Transsion BFA';
+                } elseif (!$user->is_super_admin && !in_array($data['shop'], $allowedClientNames)) {
                     $errors[] = "Row {$rowNum}: The shop/client does not exist or you do not have access to it.";
                     continue;
                 }
@@ -430,7 +509,7 @@ class EmployeeContactController extends Controller
                 $errorMsg = count($errors) > 10
                     ? implode(' | ', array_slice($errors, 0, 10)) . ' ...and ' . (count($errors) - 10) . ' more error(s).'
                     : implode(' | ', $errors);
-                return redirect()->route('employeecontact.index')
+                return redirect()->route($this->indexRoute($request))
                                  ->with('error', $errorMsg);
             }
 
@@ -448,11 +527,11 @@ class EmployeeContactController extends Controller
                 });
             }
 
-            return redirect()->route('employeecontact.index')
+            return redirect()->route($this->indexRoute($request))
                              ->with('success', 'Successfully uploaded ' . count($validRecords) . ' contact(s).');
         } catch (\Exception $e) {
             Log::error('Bulk upload failed', ['error' => $e->getMessage(), 'trace' => $e->getTraceAsString()]);
-            return redirect()->route('employeecontact.index')
+            return redirect()->route($this->indexRoute($request))
                              ->with('error', 'Failed to process upload: ' . $e->getMessage());
         }
     }

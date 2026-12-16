@@ -62,11 +62,37 @@ class GenericContractController extends Controller implements HasMiddleware
     {
         $clientName = $this->getClientName($client);
 
+        $user = $request->user();
+        if ($user && !$user->is_super_admin && $user->can('view transsion bfa')) {
+            abort_unless($this->isBfaClientLabel($client), 403);
+        }
+        if ($user && !$user->is_super_admin && !$user->can('view transsion bfa') && $user->clients()->exists()) {
+            $allowedClient = $user->clients()->where('is_active', 1)->get()->contains(function ($assigned) use ($client, $clientName) {
+                $labels = [$assigned->client_name, $assigned->short_name, $assigned->client_dbname, $assigned->slug];
+                $assignedBfa = collect($labels)->filter()->contains(fn ($label) => $this->isBfaClientLabel((string) $label));
+                if ($assignedBfa && ($this->isBfaClientLabel($client) || $this->isBfaClientLabel($clientName))) {
+                    return true;
+                }
+                return collect($labels)->filter()->contains(fn ($label) =>
+                    strcasecmp((string) $label, $client) === 0 || strcasecmp((string) $label, $clientName) === 0
+                );
+            });
+            abort_unless($allowedClient, 403);
+        }
+
         $query = Contract::query();
-        $query->where(function ($q) use ($clientName, $client) {
-            $q->where('client', 'like', "%{$clientName}%")
-              ->orWhere('client', 'like', "%{$client}%");
-        });
+        if ($this->isBfaClientLabel($client) || $this->isBfaClientLabel($clientName)) {
+            $query->where(function ($q) {
+                $q->where('client', 'like', '%Transsion BFA%')
+                    ->orWhere('client', 'like', '%Transburkina%')
+                    ->orWhere('client', 'like', '%TBFA%');
+            });
+        } else {
+            $query->where(function ($q) use ($clientName, $client) {
+                $q->where('client', 'like', "%{$clientName}%")
+                    ->orWhere('client', 'like', "%{$client}%");
+            });
+        }
 
         $totalRecords = (clone $query)->count();
         $searchCount = null;
@@ -106,6 +132,12 @@ class GenericContractController extends Controller implements HasMiddleware
                 'error'   => session('error'),
             ],
         ]);
+    }
+
+    private function isBfaClientLabel(string $label): bool
+    {
+        $normalized = strtolower(preg_replace('/[^a-z0-9]/i', '', $label));
+        return str_contains($normalized, 'transsionbfa') || str_contains($normalized, 'transburkina') || $normalized === 'tbfa';
     }
 
     public function renewals(Request $request, string $client)

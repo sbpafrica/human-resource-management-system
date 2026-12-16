@@ -47,9 +47,10 @@ class RolePermissionSeeder extends Seeder
 
         // Roles
         $superAdmin     = Role::firstOrCreate(['name' => 'Super Admin']);
-        $officer        = Role::firstOrCreate(['name' => 'Payroll Officer']);
-        $receiptManager = Role::firstOrCreate(['name' => 'Receipt Manager']);
-        $receiptOfficer = Role::firstOrCreate(['name' => 'Receipt Officer']);
+        $officer             = Role::firstOrCreate(['name' => 'Payroll Officer']);
+        $receiptManager      = Role::firstOrCreate(['name' => 'Receipt Manager']);
+        $receiptOfficer      = Role::firstOrCreate(['name' => 'Receipt Officer']);
+        $transsionBfaOfficer = Role::firstOrCreate(['name' => 'Transsion BFA Officer']);
 
         // Sync all permissions to Super Admin
         $superAdmin->syncPermissions(Permission::all());
@@ -76,6 +77,11 @@ class RolePermissionSeeder extends Seeder
             'view dashboard',
             'view receipts',
             'manage receipts',
+        ]);
+
+        // Transsion BFA-only role (must not contain 'hr', 'payroll', or 'receipt')
+        $transsionBfaOfficer->syncPermissions([
+            'view transsion bfa',
         ]);
 
         // Make user ID 1 (or your admin) Super Admin

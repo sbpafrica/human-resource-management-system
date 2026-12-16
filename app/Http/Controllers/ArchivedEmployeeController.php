@@ -12,13 +12,57 @@ use PhpOffice\PhpSpreadsheet\Style\Fill;
 
 class ArchivedEmployeeController extends Controller
 {
+    private function scopedClientNames($user): ?array
+    {
+        if ($user->is_super_admin) {
+            return null;
+        }
+
+        if ($user->can('view transsion bfa')) {
+            return ['Transsion BFA', 'Transburkina', 'transburkina', 'transsion-bfa', 'tbfa'];
+        }
+
+        if (!$user->clients()->exists()) {
+            return null;
+        }
+
+        $names = $user->clients()->where('is_active', 1)->get()
+            ->flatMap(fn ($client) => [$client->client_name, $client->short_name, $client->client_dbname])
+            ->filter()->unique()->values()->all();
+        $hasBfaClient = collect($names)->contains(function ($name) {
+            $normalized = strtolower(preg_replace('/[^a-z0-9]/i', '', (string) $name));
+            return str_contains($normalized, 'transsionbfa') || str_contains($normalized, 'transburkina') || $normalized === 'tbfa';
+        });
+        return $hasBfaClient ? array_values(array_unique(array_merge($names, ['Transsion BFA', 'Transburkina', 'transburkina', 'transsion-bfa', 'tbfa']))) : $names;
+    }
+
+    private function scopeArchivedQuery($query, $user)
+    {
+        $names = $this->scopedClientNames($user);
+        if ($names === null) {
+            return $query;
+        }
+        if (empty($names)) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        return $query->where(function ($q) use ($names) {
+            foreach ($names as $name) {
+                $q->orWhere('company', $name)->orWhere('shop', $name)
+                    ->orWhere('company', 'like', "%{$name}%")
+                    ->orWhere('shop', 'like', "%{$name}%");
+            }
+        });
+    }
+
     /**
      * Display a listing of all archived employees.
      * Matches raw PHP query: SELECT * FROM newemployeedataarchieve
      */
     public function index(Request $request)
     {
-        $query = DB::table('newemployeedataarchieve');
+        $user = $request->user();
+        $query = $this->scopeArchivedQuery(DB::table('newemployeedataarchieve'), $user);
 
         $totalRecords = $query->count();
         $searchCount = null;
@@ -62,7 +106,7 @@ class ArchivedEmployeeController extends Controller
         $employees = $query->paginate(15)->withQueryString();
 
         // Get all distinct companies from the archive table for the dropdown
-        $allCompanies = DB::table('newemployeedataarchieve')
+        $allCompanies = $this->scopeArchivedQuery(DB::table('newemployeedataarchieve'), $user)
             ->whereNotNull('company')
             ->where('company', '!=', '')
             ->distinct()
@@ -95,7 +139,7 @@ class ArchivedEmployeeController extends Controller
     {
         Log::info('Restoring archived employee', ['staffid' => $staffid]);
 
-        $archived = DB::table('newemployeedataarchieve')->where('staffid', $staffid)->first();
+        $archived = $this->scopeArchivedQuery(DB::table('newemployeedataarchieve'), $request->user())->where('staffid', $staffid)->first();
         if (!$archived) {
             return redirect()->back()->with('error', "Archived employee with Staff ID '{$staffid}' was not found.");
         }
@@ -135,7 +179,8 @@ class ArchivedEmployeeController extends Controller
         ]);
 
         $ids = $request->input('ids');
-        $archivedRecords = DB::table('newemployeedataarchieve')->whereIn('staffid', $ids)->get();
+        $archivedRecords = $this->scopeArchivedQuery(DB::table('newemployeedataarchieve'), $request->user())
+            ->whereIn('staffid', $ids)->get();
 
         if ($archivedRecords->isEmpty()) {
             return redirect()->back()->with('error', 'No matching archived records found.');
@@ -181,7 +226,7 @@ class ArchivedEmployeeController extends Controller
      */
     public function destroy(Request $request, $staffid)
     {
-        $archived = DB::table('newemployeedataarchieve')->where('staffid', $staffid)->first();
+        $archived = $this->scopeArchivedQuery(DB::table('newemployeedataarchieve'), $request->user())->where('staffid', $staffid)->first();
         if (!$archived) {
             return redirect()->back()->with('error', "Archived record '{$staffid}' not found.");
         }
@@ -203,7 +248,8 @@ class ArchivedEmployeeController extends Controller
         ]);
 
         $ids = $request->input('ids');
-        $deleted = DB::table('newemployeedataarchieve')->whereIn('staffid', $ids)->delete();
+        $deleted = $this->scopeArchivedQuery(DB::table('newemployeedataarchieve'), $request->user())
+            ->whereIn('staffid', $ids)->delete();
 
         return redirect()->back()->with('success', "Successfully deleted {$deleted} archived record(s).");
     }
@@ -213,7 +259,7 @@ class ArchivedEmployeeController extends Controller
      */
     public function export(Request $request)
     {
-        $query = DB::table('newemployeedataarchieve');
+        $query = $this->scopeArchivedQuery(DB::table('newemployeedataarchieve'), $request->user());
 
         if ($search = $request->input('search')) {
             $query->where(function ($q) use ($search) {

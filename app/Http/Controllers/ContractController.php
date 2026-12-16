@@ -13,6 +13,38 @@ use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
 
 class ContractController extends Controller
 {
+    private function canAccessClient($user, ?string $client): bool
+    {
+        if (!$user || $user->is_super_admin) {
+            return true;
+        }
+        if ($user->can('view transsion bfa')) {
+            return $this->isBfaClientLabel($client);
+        }
+        if (!$user->clients()->exists()) {
+            return true;
+        }
+
+        return $user->clients()->where('is_active', 1)->get()->contains(function ($assigned) use ($client) {
+            $labels = collect([$assigned->client_name, $assigned->short_name, $assigned->client_dbname, $assigned->slug])->filter();
+            if ($labels->contains(fn ($label) => $this->isBfaClientLabel((string) $label) && $this->isBfaClientLabel($client))) {
+                return true;
+            }
+            return $labels->contains(fn ($label) => strcasecmp((string) $label, trim((string) $client)) === 0);
+        });
+    }
+
+    private function isBfaClientLabel(?string $label): bool
+    {
+        $normalized = strtolower(preg_replace('/[^a-z0-9]/i', '', (string) $label));
+        return str_contains($normalized, 'transsionbfa') || str_contains($normalized, 'transburkina') || $normalized === 'tbfa';
+    }
+
+    private function assertClientAccess($user, ?string $client): void
+    {
+        abort_unless($this->canAccessClient($user, $client), 403);
+    }
+
     public function index(Request $request)
     {
         $query = Contract::query();
@@ -74,6 +106,8 @@ class ContractController extends Controller
             return redirect()->back()->withErrors($validator)->withInput()->with('error', 'Failed to create contract.');
         }
 
+        $this->assertClientAccess($request->user(), $request->input('client'));
+
         $data = $request->all();
         $data['activate'] = '0'; // Set default
         if (empty($data['hremail'])) {
@@ -86,6 +120,8 @@ class ContractController extends Controller
     public function update(Request $request, $id)
     {
         $contract = Contract::findOrFail($id);
+        $this->assertClientAccess($request->user(), $contract->client);
+        $this->assertClientAccess($request->user(), $request->input('client'));
 
         $rules = [
             'id' => ['required', 'string', 'max:50', \Illuminate\Validation\Rule::unique('contractmelcomemp')->ignore($contract->id)],
@@ -118,9 +154,10 @@ class ContractController extends Controller
         return redirect()->route('contracts.index')->with('success', 'Contract updated successfully.');
     }
 
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
         $contract = Contract::findOrFail($id);
+        $this->assertClientAccess($request->user(), $contract->client);
         $contract->delete();
         return redirect()->route('contracts.index')->with('success', 'Contract deleted successfully.');
     }
@@ -383,6 +420,11 @@ class ContractController extends Controller
                     'activate' => '0',
                 ];
 
+                if (!$this->canAccessClient($request->user(), $data['client'])) {
+                    $errors[] = "Row {$displayRowNumber}: You do not have access to the selected client.";
+                    continue;
+                }
+
                 $rules = [
                     'id' => ['required', 'string', 'max:50'],
                     'employeename' => ['required', 'string', 'max:100'],
@@ -447,6 +489,7 @@ class ContractController extends Controller
     {
         set_time_limit(120); // Prevent timeout
         $contract = Contract::findOrFail($id);
+        $this->assertClientAccess($request->user(), $contract->client);
 
         if ($contract->activate !== '1' && !$request->has('no_signature')) {
             return redirect()->route('contracts.index')->with('error', 'Contract not activated for download.');
@@ -592,9 +635,10 @@ class ContractController extends Controller
         exit;
     }
 
-    public function show($id)
+    public function show($id, Request $request)
     {
         $contract = Contract::findOrFail($id);
+        $this->assertClientAccess($request->user(), $contract->client);
         return response()->json($contract);
     }
 }

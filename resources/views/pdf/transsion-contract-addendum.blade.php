@@ -183,7 +183,7 @@
         <p class="mb-4" style="text-align: justify;">
             Your current Fixed Term Contract with
             <strong>SBP Africa Ltd.</strong> assigned to
-            <strong>Transsion Technology Ghana Limited ({{ $contract->department }})</strong>
+            <strong>{{ ($contract->client ?? '') === 'Transsion BFA' ? 'Transsion BFA' : 'Transsion Technology Ghana Limited' }} ({{ $contract->department }})</strong>
             as <strong>{{ $contract->position1 }}</strong> expired on
             <strong>{{ \Carbon\Carbon::parse($contract->expireddate)->format('F d, Y') }}</strong>.
         </p>
@@ -196,14 +196,16 @@
             <strong>{{ \Carbon\Carbon::parse($contract->enddate)->format('F d, Y') }}</strong>.
         </p>
 
-        <p class="mb-4" style="text-align: justify;">
-            Additionally, please note that
-            <strong>Transsion Technology GH Ltd</strong> has officially changed its registered
-            name to <strong>GOOD EASE TECHNOLOGY GH LTD.</strong> This change relates solely to
-            the company's legal name and shall not affect the terms, conditions, rights, or
-            obligations contained in this contract renewal letter or your original contract
-            under the name Transsion Technology GH Ltd.
-        </p>
+        @if(($contract->client ?? '') !== 'Transsion BFA')
+            <p class="mb-4" style="text-align: justify;">
+                Additionally, please note that
+                <strong>Transsion Technology GH Ltd</strong> has officially changed its registered
+                name to <strong>GOOD EASE TECHNOLOGY GH LTD.</strong> This change relates solely to
+                the company's legal name and shall not affect the terms, conditions, rights, or
+                obligations contained in this contract renewal letter or your original contract
+                under the name Transsion Technology GH Ltd.
+            </p>
+        @endif
 
         <p class="mb-4" style="text-align: justify;">
             However, all the terms of your Fixed Term Contract remain unchanged.

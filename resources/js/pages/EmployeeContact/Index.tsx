@@ -34,6 +34,7 @@ interface Props {
   totalRecords: number;
   searchCount: number | null;
   clients: string[];
+  clientScope: "bfa" | "all";
   flash?: {
     success?: string;
     error?: string;
@@ -46,11 +47,42 @@ interface FormErrors {
 
 interface ExtendedFormProps<T> extends InertiaFormProps<T> {}
 
-const breadcrumbs = [
-  { title: "Employee Contact", href: "/employeecontact" },
-];
-
-export default function EmployeeContactIndex({ contacts, filters, totalRecords, searchCount, clients, flash }: Props) {
+export default function EmployeeContactIndex({ contacts, filters, totalRecords, searchCount, clients, clientScope = "all", flash }: Props) {
+  const bfaOnly = clientScope === "bfa";
+  const breadcrumbs = bfaOnly
+    ? [
+        { title: "Transsion BFA", href: "/transsion-bfa" },
+        { title: "Employee Contact Details", href: "/transsion-bfa/contacts" },
+      ]
+    : [{ title: "Employee Contact", href: "/employeecontact" }];
+  const contactRoute = (action: string, params: Record<string, string> = {}) => {
+    if (bfaOnly) {
+      const base = "/transsion-bfa/contacts";
+      const paths: Record<string, string> = {
+        index: base,
+        store: base,
+        update: `${base}/${encodeURIComponent(params.staffid)}`,
+        destroy: `${base}/${encodeURIComponent(params.staffid)}`,
+        "bulk-destroy": `${base}/bulk-destroy`,
+        "bulk-upload": `${base}/bulk-upload`,
+        export: `${base}/export`,
+        "download-template": `${base}/download-template`,
+      };
+      const query = action === "index" || action === "export" ? new URLSearchParams(params).toString() : "";
+      return query ? `${paths[action]}?${query}` : paths[action];
+    }
+    const routeNames: Record<string, string> = {
+      index: "employeecontact.index",
+      store: "employeecontact.store",
+      update: "employeecontact.update",
+      destroy: "employeecontact.destroy",
+      "bulk-destroy": "employeecontact.bulk-destroy",
+      "bulk-upload": "employeecontact.bulk-upload",
+      export: "employeecontact.export",
+      "download-template": "employeecontact.download-template",
+    };
+    return route(routeNames[action], params);
+  };
   const [isOpen, setIsOpen] = useState(false);
   const [editingContact, setEditingContact] = useState<Contact | null>(null);
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
@@ -68,7 +100,7 @@ export default function EmployeeContactIndex({ contacts, filters, totalRecords, 
   const { data, setData, get, post, put, delete: destroy, processing, reset, errors } = useForm({
     staffid: "",
     name: "",
-    shop: "",
+    shop: bfaOnly ? "Transsion BFA" : "",
     phone: "",
   }) as ExtendedFormProps<{
     staffid: string;
@@ -78,7 +110,7 @@ export default function EmployeeContactIndex({ contacts, filters, totalRecords, 
   }>;
 
   const bulkDeleteForm = useForm({
-    ids: [] as string[],
+    staffids: [] as string[],
   });
 
   const bulkUploadForm = useForm({
@@ -88,7 +120,7 @@ export default function EmployeeContactIndex({ contacts, filters, totalRecords, 
   // Debounced search
   const debouncedSearch = useCallback(
     debounce((searchValue: string, sortValue: string, orderValue: string) => {
-      get(route("employeecontact.index", { search: searchValue, sort: sortValue, order: orderValue }), {
+      get(contactRoute("index", { search: searchValue, sort: sortValue, order: orderValue }), {
         preserveState: true,
         preserveScroll: true,
       });
@@ -97,7 +129,7 @@ export default function EmployeeContactIndex({ contacts, filters, totalRecords, 
   );
 
   useEffect(() => {
-    bulkDeleteForm.setData("ids", selectedIds);
+    bulkDeleteForm.setData("staffids", selectedIds);
   }, [selectedIds]);
 
   useEffect(() => {
@@ -142,7 +174,7 @@ export default function EmployeeContactIndex({ contacts, filters, totalRecords, 
     setData({
       staffid: contact.staffid || "",
       name: contact.name || "",
-      shop: contact.shop || "",
+      shop: bfaOnly ? "Transsion BFA" : contact.shop || "",
       phone: contact.phone || "",
     });
     setIsOpen(true);
@@ -151,7 +183,7 @@ export default function EmployeeContactIndex({ contacts, filters, totalRecords, 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (editingContact) {
-      put(route("employeecontact.update", editingContact.staffid), {
+      put(contactRoute("update", { staffid: editingContact.staffid }), {
         onSuccess: () => {
           setIsOpen(false);
           reset();
@@ -159,7 +191,7 @@ export default function EmployeeContactIndex({ contacts, filters, totalRecords, 
         },
       });
     } else {
-      post(route("employeecontact.store"), {
+      post(contactRoute("store"), {
         onSuccess: () => {
           setIsOpen(false);
           reset();
@@ -175,7 +207,7 @@ export default function EmployeeContactIndex({ contacts, filters, totalRecords, 
 
   const confirmDelete = () => {
     if (deleteContactId) {
-      destroy(route("employeecontact.destroy", deleteContactId), {
+      destroy(contactRoute("destroy", { staffid: deleteContactId }), {
         onSuccess: () => {
           setIsDeleteOpen(false);
           setDeleteContactId(null);
@@ -201,7 +233,7 @@ export default function EmployeeContactIndex({ contacts, filters, totalRecords, 
   };
 
   const confirmBulkDelete = () => {
-    bulkDeleteForm.post(route("employeecontact.bulk-destroy"), {
+    bulkDeleteForm.post(contactRoute("bulk-destroy"), {
       onSuccess: () => {
         setIsBulkDeleteOpen(false);
         setSelectedIds([]);
@@ -219,7 +251,7 @@ export default function EmployeeContactIndex({ contacts, filters, totalRecords, 
 
   const handleExport = async () => {
   try {
-    const url = route("employeecontact.export", { search, sort, order });
+    const url = contactRoute("export", { search, sort, order });
     const response = await fetch(url);
 
     if (!response.ok) {
@@ -248,7 +280,7 @@ export default function EmployeeContactIndex({ contacts, filters, totalRecords, 
 
   const handleDownloadTemplate = async () => {
   try {
-    const response = await fetch(route("employeecontact.download-template"));
+    const response = await fetch(contactRoute("download-template"));
 
     if (!response.ok) {
       const errorText = await response.text();
@@ -277,7 +309,7 @@ export default function EmployeeContactIndex({ contacts, filters, totalRecords, 
   const handleBulkUpload = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (bulkUploadForm.data.file) {
-      bulkUploadForm.post(route("employeecontact.bulk-upload"), {
+      bulkUploadForm.post(contactRoute("bulk-upload"), {
         forceFormData: true,
         onSuccess: () => {
           setIsBulkUploadOpen(false);
@@ -315,7 +347,7 @@ export default function EmployeeContactIndex({ contacts, filters, totalRecords, 
 
           <div className="flex flex-col gap-4">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-              <h1 className="text-2xl font-bold">Employee Contact</h1>
+                <h1 className="text-2xl font-bold">{bfaOnly ? "Transsion BFA Employee Contact" : "Employee Contact"}</h1>
               <div className="flex flex-col sm:flex-row gap-4">
                 <ShadcnInput
                   placeholder="Search by staff ID, name, or shop..."
@@ -372,22 +404,24 @@ export default function EmployeeContactIndex({ contacts, filters, totalRecords, 
                         </div>
                         <div className="grid gap-2">
                           <Label htmlFor="shop">Shop</Label>
-                          <Select
-                            value={data.shop}
-                            onValueChange={(value) => setData("shop", value)}
-                            required
-                          >
-                            <SelectTrigger id="shop">
-                              <SelectValue placeholder="Select a shop" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {clients.map((client) => (
-                                <SelectItem key={client} value={client}>
-                                  {client}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
+                          {bfaOnly ? <Input id="shop" value="Transsion BFA" readOnly /> : (
+                            <Select
+                              value={data.shop}
+                              onValueChange={(value) => setData("shop", value)}
+                              required
+                            >
+                              <SelectTrigger id="shop">
+                                <SelectValue placeholder="Select a shop" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {clients.map((client) => (
+                                  <SelectItem key={client} value={client}>
+                                    {client}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          )}
                           {errors.shop && <p className="text-red-500 text-sm">{errors.shop}</p>}
                         </div>
                         <div className="grid gap-2">

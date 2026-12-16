@@ -18,30 +18,79 @@ use PhpOffice\PhpSpreadsheet\Reader\Xlsx as XlsxReader;
 
 class EmployeePinController extends Controller
 {
+    private function isBfaOnlyRequest(Request $request): bool
+    {
+        $bfaOnly = $request->routeIs('transsion-bfa.pins.*');
+        if ($bfaOnly) {
+            $user = $request->user();
+            abort_unless($user && ($user->is_super_admin || $user->can('view transsion bfa')), 403);
+        }
+        return $bfaOnly;
+    }
+
+    private function allowedClientNames($user, bool $bfaOnly = false): ?array
+    {
+        if ($bfaOnly) {
+            abort_unless($user && ($user->is_super_admin || $user->can('view transsion bfa')), 403);
+            return ['Transsion BFA', 'Transburkina', 'transburkina', 'transsion-bfa', 'tbfa'];
+        }
+
+        if ($user->is_super_admin) {
+            return null;
+        }
+
+        if ($user->can('view transsion bfa')) {
+            return ['Transsion BFA', 'Transburkina', 'transburkina', 'transsion-bfa', 'tbfa'];
+        }
+
+        if (!$user->clients()->exists()) {
+            return null;
+        }
+
+        $names = $user->clients()->where('is_active', 1)->get()
+            ->flatMap(fn ($client) => [$client->client_name, $client->short_name, $client->client_dbname])
+            ->filter()->unique()->values()->all();
+        $hasBfaClient = collect($names)->contains(function ($name) {
+            $normalized = strtolower(preg_replace('/[^a-z0-9]/i', '', (string) $name));
+            return str_contains($normalized, 'transsionbfa') || str_contains($normalized, 'transburkina') || $normalized === 'tbfa';
+        });
+        return $hasBfaClient ? array_values(array_unique(array_merge($names, ['Transsion BFA', 'Transburkina', 'transburkina', 'transsion-bfa', 'tbfa']))) : $names;
+    }
+
+    private function scopePinsToUser($query, $user, bool $bfaOnly = false)
+    {
+        $names = $this->allowedClientNames($user, $bfaOnly);
+        if ($names === null) {
+            return $query;
+        }
+        if (empty($names)) {
+            return $query->whereRaw('1 = 0');
+        }
+        return $query->where(function ($q) use ($names) {
+            foreach ($names as $name) {
+                $q->orWhere('client', $name)->orWhere('client', 'like', "%{$name}%");
+            }
+        });
+    }
+
+    private function assertAllowedClient($user, string $client, bool $bfaOnly = false): void
+    {
+        $names = $this->allowedClientNames($user, $bfaOnly);
+        if ($names !== null) {
+            abort_unless(collect($names)->contains(fn ($name) => strcasecmp((string) $name, $client) === 0), 403);
+        }
+    }
+
     public function index(Request $request)
     {
         $user = $request->user();
+        $bfaOnly = $this->isBfaOnlyRequest($request);
 
         $clientsQuery = ($user->is_super_admin || !$user->clients()->exists())
             ? Client::where('is_active', 1)
             : $user->clients()->where('is_active', 1);
 
-        $clientNames = $clientsQuery->pluck('client_name')->toArray();
-        $shortNames  = $clientsQuery->pluck('short_name')->toArray();
-        $allowedClients = array_values(array_unique(array_filter(array_merge($clientNames, $shortNames))));
-
-        $query = EmployeePin::query();
-
-        if (!$user->is_super_admin && $user->clients()->exists()) {
-            if (!empty($allowedClients)) {
-                $query->where(function ($q) use ($allowedClients) {
-                    $q->whereIn('client', $allowedClients);
-                    foreach ($allowedClients as $ac) {
-                        $q->orWhere('client', 'like', "%{$ac}%");
-                    }
-                });
-            }
-        }
+        $query = $this->scopePinsToUser(EmployeePin::query(), $user, $bfaOnly);
 
         $totalRecords = $query->count();
         $searchCount = null;
@@ -62,7 +111,18 @@ class EmployeePinController extends Controller
 
         $pins = $query->paginate(15)->withQueryString();
 
-        $dropdownClients = Client::where('is_active', 1)->orderBy('short_name')->pluck('short_name')->toArray();
+        $dropdownClients = $clientsQuery->whereNotNull('short_name')->orderBy('short_name')->pluck('short_name')->toArray();
+        $allowedNames = $this->allowedClientNames($user, $bfaOnly);
+        if ($bfaOnly) {
+            $dropdownClients = ['Transsion BFA'];
+        } elseif ($allowedNames !== null) {
+            $dropdownClients = array_values(array_filter($dropdownClients, fn ($client) =>
+                collect($allowedNames)->contains(fn ($name) => strcasecmp((string) $name, (string) $client) === 0)
+            ));
+            if (empty($dropdownClients) && $user->can('view transsion bfa')) {
+                $dropdownClients = ['Transsion BFA'];
+            }
+        }
 
         return Inertia::render('EmployeePin/Index', [
             'pins'         => $pins,
@@ -74,6 +134,7 @@ class EmployeePinController extends Controller
             'totalRecords' => $totalRecords,
             'searchCount'  => $searchCount,
             'clients'      => $dropdownClients,
+            'clientScope'  => $bfaOnly ? 'bfa' : 'all',
             'flash'        => [
                 'success' => $request->session()->get('success'),
                 'error'   => $request->session()->get('error'),
@@ -123,7 +184,9 @@ class EmployeePinController extends Controller
         }
 
         $staffId = trim($request->input('staffid'));
-        $shop    = trim($request->input('shop'));
+        $bfaOnly = $this->isBfaOnlyRequest($request);
+        $shop    = $bfaOnly ? 'Transsion BFA' : trim($request->input('shop'));
+        $this->assertAllowedClient($request->user(), $shop, $bfaOnly);
         $pincode = EmployeePin::generateUniquePincode();
 
         if (strcasecmp($shop, 'Xiaomi') === 0 || strcasecmp($shop, 'XIAOMI GHANA') === 0) {
@@ -166,7 +229,10 @@ class EmployeePinController extends Controller
         $staffId = trim($request->input('staffid'));
         $phone   = trim($request->input('phone'));
 
-        $pinRecord = EmployeePin::where('id', $staffId)->orWhere('staff_id', $staffId)->first();
+        $pinRecord = $this->scopePinsToUser(EmployeePin::query(), $request->user(), $this->isBfaOnlyRequest($request))
+            ->where(function ($query) use ($staffId) {
+                $query->where('id', $staffId)->orWhere('staff_id', $staffId);
+            })->first();
 
         if (!$pinRecord) {
             return redirect()->back()->with('error', "Employee with Staff ID '{$staffId}' not found.");
@@ -263,6 +329,11 @@ class EmployeePinController extends Controller
 
     public function resendInhouse(Request $request)
     {
+        $allowedNames = $this->allowedClientNames($request->user());
+        if ($allowedNames !== null) {
+            abort_unless(collect($allowedNames)->contains(fn ($name) => str_contains(strtolower((string) $name), 'inhouse')), 403);
+        }
+
         @set_time_limit(0);
 
         $inhousePins = EmployeePin::query()
@@ -314,9 +385,12 @@ class EmployeePinController extends Controller
         return redirect()->back()->with($sentCount > 0 ? 'success' : 'error', $msg);
     }
 
-    public function destroy($staffid)
+    public function destroy(Request $request, $staffid)
     {
-        $deleted = EmployeePin::where('id', $staffid)->orWhere('staff_id', $staffid)->delete();
+        $deleted = $this->scopePinsToUser(EmployeePin::query(), $request->user(), $this->isBfaOnlyRequest($request))
+            ->where(function ($query) use ($staffid) {
+                $query->where('id', $staffid)->orWhere('staff_id', $staffid);
+            })->delete();
 
         if ($deleted) {
             return redirect()->back()->with('success', 'Employee PIN deleted successfully!');
@@ -333,13 +407,17 @@ class EmployeePinController extends Controller
             return redirect()->back()->with('error', 'No records selected for deletion.');
         }
 
-        EmployeePin::whereIn('id', $ids)->orWhereIn('staff_id', $ids)->delete();
+        $this->scopePinsToUser(EmployeePin::query(), $request->user(), $this->isBfaOnlyRequest($request))
+            ->where(function ($query) use ($ids) {
+                $query->whereIn('id', $ids)->orWhereIn('staff_id', $ids);
+            })->delete();
 
         return redirect()->back()->with('success', count($ids) . ' PIN record(s) deleted successfully.');
     }
 
     public function bulkUpload(Request $request)
     {
+        $bfaOnly = $this->isBfaOnlyRequest($request);
         $validator = Validator::make($request->all(), [
             'file' => ['required', 'file', 'extensions:xlsx,xls,csv,ods', 'max:10240'],
         ]);
@@ -414,8 +492,18 @@ class EmployeePinController extends Controller
             foreach ($validRows as $r) {
                 $staffid = $r['staffid'];
                 $shop    = $r['shop'];
+                $user = $request->user();
+                $allowedNames = $this->allowedClientNames($user, $bfaOnly);
+                if ($bfaOnly) {
+                    $shop = 'Transsion BFA';
+                }
 
                 if (empty($shop)) {
+                    $errorCount++;
+                    continue;
+                }
+
+                if (!$bfaOnly && $allowedNames !== null && !collect($allowedNames)->contains(fn ($name) => strcasecmp((string) $name, $shop) === 0)) {
                     $errorCount++;
                     continue;
                 }
@@ -470,15 +558,7 @@ class EmployeePinController extends Controller
     public function export(Request $request)
     {
         $user = $request->user();
-        $allowedClients = $user->is_super_admin
-            ? Client::where('is_active', 1)->pluck('client_name')->toArray()
-            : $user->clients()->where('is_active', 1)->pluck('client_name')->toArray();
-
-        $query = EmployeePin::query();
-
-        if (!$user->is_super_admin && !empty($allowedClients)) {
-            $query->whereIn('client', $allowedClients);
-        }
+        $query = $this->scopePinsToUser(EmployeePin::query(), $user, $this->isBfaOnlyRequest($request));
 
         if ($search = $request->input('search')) {
             $query->where(function ($q) use ($search) {
@@ -517,8 +597,9 @@ class EmployeePinController extends Controller
         ]);
     }
 
-    public function downloadTemplate()
+    public function downloadTemplate(Request $request)
     {
+        $bfaOnly = $this->isBfaOnlyRequest($request);
         $spreadsheet = new Spreadsheet();
         $sheet = $spreadsheet->getActiveSheet();
         $sheet->setTitle('PIN Template');
@@ -526,11 +607,13 @@ class EmployeePinController extends Controller
         $sheet->setCellValue('A1', 'StaffID');
         $sheet->setCellValue('B1', 'Shop Name');
 
-        $sheet->setCellValue('A2', 'SBP001');
-        $sheet->setCellValue('B2', 'Melcom Limited');
+        $sheet->setCellValue('A2', $bfaOnly ? 'TBFA001' : 'SBP001');
+        $sheet->setCellValue('B2', $bfaOnly ? 'Transsion BFA' : 'Melcom Limited');
 
-        $sheet->setCellValue('A3', 'SBP002');
-        $sheet->setCellValue('B3', 'Tecno Mobile Ltd');
+        if (!$bfaOnly) {
+            $sheet->setCellValue('A3', 'SBP002');
+            $sheet->setCellValue('B3', 'Tecno Mobile Ltd');
+        }
 
         $writer = new Xlsx($spreadsheet);
         $fileName = 'Employee_PIN_Upload_Template.xlsx';

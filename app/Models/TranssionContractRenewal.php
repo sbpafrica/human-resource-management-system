@@ -19,6 +19,7 @@ class TranssionContractRenewal extends Model
 
     protected $fillable = [
         'id',               // original contract id (varchar(20))
+        'client',
         'employeename',
         'position1',
         'department',

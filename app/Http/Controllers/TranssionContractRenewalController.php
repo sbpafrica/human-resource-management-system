@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\TranssionContract;
 use App\Models\TranssionContractRenewal;
+use App\Models\Contract;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\Log;
@@ -19,11 +20,57 @@ use App\Mail\TranssionRenewalSigned;
 
 class TranssionContractRenewalController extends Controller
 {
-    public function index(Request $request)
+    private function isBfaScope(?Request $request = null): bool
+    {
+        return ($request ?? request())->routeIs('transsion-bfa.contract-renewals.*');
+    }
+
+    private function authorizeScope(Request $request): void
+    {
+        if ($this->isBfaScope($request)) {
+            $user = $request->user();
+            abort_unless($user && ($user->is_super_admin || $user->can('view transsion bfa')), 403);
+        }
+    }
+
+    private function renewalQuery(Request $request)
     {
         $query = TranssionContractRenewal::query();
+        if (!\Illuminate\Support\Facades\Schema::hasColumn('contracttranssionemprenew', 'client')) {
+            return $this->isBfaScope($request) ? $query->whereRaw('1 = 0') : $query;
+        }
+        if ($this->isBfaScope($request)) {
+            return $query->where('client', 'Transsion BFA');
+        }
+        return $query->where(function ($scope) {
+            $scope->whereNull('client')->orWhere('client', '!=', 'Transsion BFA');
+        });
+    }
 
-        $totalRecords = TranssionContractRenewal::count();
+    private function originalContract(string $id, bool $isBfa)
+    {
+        if ($isBfa) {
+            return Contract::where('id', $id)
+                ->where(function ($query) {
+                    $query->where('client', 'like', '%Transsion BFA%')
+                        ->orWhere('client', 'like', '%Transburkina%')
+                        ->orWhere('client', 'like', '%TBFA%');
+                })->firstOrFail();
+        }
+        return TranssionContract::findOrFail($id);
+    }
+
+    private function indexRoute(Request $request): string
+    {
+        return $this->isBfaScope($request) ? 'transsion-bfa.contract-renewals.index' : 'transsion.contract-renewals.index';
+    }
+
+    public function index(Request $request)
+    {
+        $this->authorizeScope($request);
+        $query = $this->renewalQuery($request);
+
+        $totalRecords = (clone $query)->count();
         $searchCount = null;
 
         if ($search = $request->input('search')) {
@@ -48,13 +95,16 @@ class TranssionContractRenewalController extends Controller
             'filters'      => $request->only(['search', 'sort', 'order']),
             'totalRecords' => $totalRecords,
             'searchCount'  => $searchCount,
+            'clientScope'  => $this->isBfaScope($request) ? 'bfa' : 'transsion',
             'flash'        => session()->only(['success', 'error']),
         ]);
     }
 
-    public function create($originalId)
+    public function create(Request $request, $originalId)
     {
-        $original = TranssionContract::findOrFail($originalId);
+        $this->authorizeScope($request);
+        $isBfa = $this->isBfaScope($request);
+        $original = $this->originalContract((string) $originalId, $isBfa);
 
         return inertia('Transsion/Renewals/Create', [
             'original' => $original,
@@ -62,7 +112,7 @@ class TranssionContractRenewalController extends Controller
                 'id'           => $original->id,
                 'employeename' => $original->employeename,
                 'position1'    => $original->position1,
-                'department'   => $original->department,
+                'department'   => $original->department ?? $original->location ?? '',
                 'employername' => $original->employername,
                 'hremail'      => $original->hremail,
                 'email'        => $original->email,
@@ -73,6 +123,8 @@ class TranssionContractRenewalController extends Controller
 
     public function store(Request $request)
 {
+    $this->authorizeScope($request);
+    $isBfa = $this->isBfaScope($request);
     $validated = $request->validate([
         'id' => 'required|string|max:20',
         'employeename'   => 'required|string|max:100',
@@ -88,7 +140,7 @@ class TranssionContractRenewalController extends Controller
         'copymail'       => 'nullable|email|max:255',
     ]);
 
-    $original = TranssionContract::findOrFail($validated['id']);
+    $original = $this->originalContract($validated['id'], $isBfa);
 
     // Business rules
     if ($validated['startdate'] === $original->startdate && $validated['enddate'] === $original->enddate) {
@@ -104,6 +156,7 @@ class TranssionContractRenewalController extends Controller
     try {
         $renewal = TranssionContractRenewal::create([
             'id'             => $validated['id'],
+            'client'         => $isBfa ? 'Transsion BFA' : 'Transsion',
             'employeename'   => $validated['employeename'],
             'position1'      => $validated['position1'],
             'department'     => $validated['department'],
@@ -170,7 +223,7 @@ class TranssionContractRenewalController extends Controller
 
         DB::commit();
 
-        return redirect()->route('transsion.contract-renewals.index')
+        return redirect()->route($this->indexRoute($request))
             ->with('success', 'Renewal addendum created and notification sent.');
 
     } catch (\Exception $e) {
@@ -183,9 +236,10 @@ class TranssionContractRenewalController extends Controller
     }
 }
 
-    public function edit($contract_id)
+    public function edit(Request $request, $contract_id)
     {
-        $renewal = TranssionContractRenewal::findOrFail($contract_id);
+        $this->authorizeScope($request);
+        $renewal = $this->renewalQuery($request)->findOrFail($contract_id);
 
         return inertia('Transsion/Renewals/Edit', [
             'renewal' => $renewal,
@@ -194,7 +248,8 @@ class TranssionContractRenewalController extends Controller
 
     public function update(Request $request, $contract_id)
     {
-        $renewal = TranssionContractRenewal::findOrFail($contract_id);
+        $this->authorizeScope($request);
+        $renewal = $this->renewalQuery($request)->findOrFail($contract_id);
 
         $validator = Validator::make($request->all(), [
             'employeename'   => 'required|string|max:100',
@@ -228,7 +283,9 @@ class TranssionContractRenewalController extends Controller
          * If an original Transsion contract exists, keep the original
          * business-rule checks for renewal dates.
          */
-        $original = TranssionContract::find($renewal->id);
+        $original = $this->isBfaScope($request)
+            ? Contract::where('id', $renewal->id)->where('client', 'like', '%Transsion BFA%')->first()
+            : TranssionContract::find($renewal->id);
 
         if ($original) {
             if (
@@ -250,28 +307,31 @@ class TranssionContractRenewalController extends Controller
         $renewal->update($data);
 
         return redirect()
-            ->route('transsion.contract-renewals.index')
+            ->route($this->indexRoute($request))
             ->with('success', 'Renewal addendum updated successfully.');
     }
 
-    public function show($contract_id)
+    public function show(Request $request, $contract_id)
     {
-        $renewal = TranssionContractRenewal::findOrFail($contract_id);
+        $this->authorizeScope($request);
+        $renewal = $this->renewalQuery($request)->findOrFail($contract_id);
 
         return response()->json($renewal);
     }
 
     public function download($contract_id, Request $request)
     {
-        // Try finding by primary key contract_id first, or fallback to staff ID 'id'
-        $renewal = TranssionContractRenewal::find($contract_id);
+        $this->authorizeScope($request);
+        // Try finding by primary key contract_id first, or fallback to staff ID 'id'.
+        $scopeQuery = $this->renewalQuery($request);
+        $renewal = (clone $scopeQuery)->find($contract_id);
         if (!$renewal) {
-            $renewal = TranssionContractRenewal::where('id', $contract_id)->latest('contract_id')->first();
+            $renewal = (clone $scopeQuery)->where('id', $contract_id)->latest('contract_id')->first();
         }
 
         if (!$renewal) {
             return redirect()
-                ->route('transsion.contract-renewals.index')
+                ->route($this->indexRoute($request))
                 ->with('error', 'Renewal document not found.');
         }
 
@@ -283,7 +343,9 @@ class TranssionContractRenewalController extends Controller
         // Resolve signature: use renewal signature if present, or fallback to original contract signature
         $signature = $request->has('no_signature') ? null : $renewal->signature;
         if (!$signature && !$request->has('no_signature')) {
-            $originalContract = TranssionContract::where('id', $renewal->id)->first();
+            $originalContract = $this->isBfaScope($request)
+                ? Contract::where('id', $renewal->id)->where('client', 'like', '%Transsion BFA%')->first()
+                : TranssionContract::where('id', $renewal->id)->first();
             if ($originalContract && !empty($originalContract->signature)) {
                 $signature = $originalContract->signature;
             }
@@ -399,24 +461,26 @@ class TranssionContractRenewalController extends Controller
         return null;
     }
 
-    public function destroy($contract_id)
+    public function destroy(Request $request, $contract_id)
     {
-        $renewal = TranssionContractRenewal::find($contract_id);
+        $this->authorizeScope($request);
+        $renewal = $this->renewalQuery($request)->find($contract_id);
         if (!$renewal) {
-            $renewal = TranssionContractRenewal::where('id', $contract_id)->firstOrFail();
+            $renewal = $this->renewalQuery($request)->where('id', $contract_id)->firstOrFail();
         }
         $renewal->delete();
 
         return redirect()
-            ->route('transsion.contract-renewals.index')
+            ->route($this->indexRoute($request))
             ->with('success', 'Renewal addendum deleted successfully.');
     }
 
-    public function activate($contract_id)
+    public function activate(Request $request, $contract_id)
     {
-        $renewal = TranssionContractRenewal::find($contract_id);
+        $this->authorizeScope($request);
+        $renewal = $this->renewalQuery($request)->find($contract_id);
         if (!$renewal) {
-            $renewal = TranssionContractRenewal::where('id', $contract_id)->latest('contract_id')->firstOrFail();
+            $renewal = $this->renewalQuery($request)->where('id', $contract_id)->latest('contract_id')->firstOrFail();
         }
 
         $wasAlreadyActivated = ($renewal->activate === '1');
@@ -425,7 +489,9 @@ class TranssionContractRenewalController extends Controller
 
         // If renewal doesn't have a signature, check if original contract has one
         if (empty($renewal->signature)) {
-            $originalContract = TranssionContract::where('id', $renewal->id)->first();
+            $originalContract = $this->isBfaScope($request)
+                ? Contract::where('id', $renewal->id)->where('client', 'like', '%Transsion BFA%')->first()
+                : TranssionContract::where('id', $renewal->id)->first();
             if ($originalContract && !empty($originalContract->signature)) {
                 $updateData['signature'] = $originalContract->signature;
                 $renewal->signature = $originalContract->signature;
@@ -450,7 +516,9 @@ class TranssionContractRenewalController extends Controller
         // Resolve signature with fallback to original contract
         $signature = $renewal->signature;
         if (empty($signature)) {
-            $originalContract = TranssionContract::where('id', $renewal->id)->first();
+            $originalContract = ($renewal->client ?? '') === 'Transsion BFA'
+                ? Contract::where('id', $renewal->id)->where('client', 'like', '%Transsion BFA%')->first()
+                : TranssionContract::where('id', $renewal->id)->first();
             if ($originalContract && !empty($originalContract->signature)) {
                 $signature = $originalContract->signature;
             }
@@ -513,8 +581,9 @@ class TranssionContractRenewalController extends Controller
         }
     }
 
-    public function downloadTemplate()
+    public function downloadTemplate(Request $request)
     {
+        $this->authorizeScope($request);
         $spreadsheet = new Spreadsheet();
         $sheet = $spreadsheet->getActiveSheet();
 
@@ -545,6 +614,8 @@ class TranssionContractRenewalController extends Controller
 
     public function bulkUpload(Request $request)
     {
+        $this->authorizeScope($request);
+        $isBfa = $this->isBfaScope($request);
         $request->validate([
             'file' => 'required|extensions:xlsx,xls,csv,ods|max:10240',
         ]);
@@ -575,6 +646,7 @@ class TranssionContractRenewalController extends Controller
 
                 $data = [
                     'id'             => trim($row['A'] ?? ''),
+                    'client'         => $isBfa ? 'Transsion BFA' : 'Transsion',
                     'employeename'   => trim($row['B'] ?? ''),
                     'position1'      => trim($row['C'] ?? ''),
                     'department'     => trim($row['D'] ?? ''),
@@ -620,6 +692,16 @@ class TranssionContractRenewalController extends Controller
                     continue;
                 }
 
+                if ($isBfa && !Contract::where('id', $data['id'])
+                    ->where(function ($client) {
+                        $client->where('client', 'like', '%Transsion BFA%')
+                            ->orWhere('client', 'like', '%Transburkina%')
+                            ->orWhere('client', 'like', '%TBFA%');
+                    })->exists()) {
+                    $errors[] = "Row {$rowNumber}: Staff ID {$data['id']} has no Transsion BFA contract.";
+                    continue;
+                }
+
                 // Prevent duplicate rows inside the same Excel file.
                 $fileKey = $data['id'] . '|' . $data['startdate'] . '|' . $data['enddate'];
 
@@ -651,7 +733,7 @@ class TranssionContractRenewalController extends Controller
             foreach ($validRecords as $record) {
 
                 // Prevent accidental duplicate imports if the same Excel file is uploaded again.
-                $duplicateExists = TranssionContractRenewal::where('id', $record['id'])
+                $duplicateExists = $this->renewalQuery($request)->where('id', $record['id'])
                     ->where('startdate', $record['startdate'])
                     ->where('enddate', $record['enddate'])
                     ->exists();
@@ -815,7 +897,7 @@ class TranssionContractRenewalController extends Controller
             }
 
             return redirect()
-                ->route('transsion.contract-renewals.index')
+                ->route($this->indexRoute($request))
                 ->with($uploadedCount > 0 ? 'success' : 'error', $message);
 
         } catch (\Exception $e) {

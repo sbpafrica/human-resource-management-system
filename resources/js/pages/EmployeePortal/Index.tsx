@@ -52,7 +52,9 @@ interface Props {
     search: string;
     sort: string;
     order: string;
+    client: string;
   };
+  onboardingClient: string;
   totalRecords: number;
   searchCount: number | null;
   clients: string[];
@@ -83,7 +85,7 @@ const qualificationOptions = [
   "PhD",
 ];
 
-export default function EmployeePortal({ employees, filters, totalRecords, searchCount, clients, flash }: Props) {
+export default function EmployeePortal({ employees, filters, totalRecords, searchCount, clients, onboardingClient, flash }: Props) {
   const [isOpen, setIsOpen] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
@@ -170,7 +172,7 @@ export default function EmployeePortal({ employees, filters, totalRecords, searc
   // Debounced search function
   const debouncedSearch = useCallback(
     debounce((searchValue: string, sortValue: string, orderValue: string) => {
-      get(route("employeeportal.index", { search: searchValue, sort: sortValue, order: orderValue }), {
+      get(route("employeeportal.index", { search: searchValue, sort: sortValue, order: orderValue, client: filters.client || undefined }), {
         preserveState: true,
         preserveScroll: true,
         onError: (err: FormErrors) => {
@@ -489,7 +491,7 @@ const handleDownloadTemplate = () => {
   return (
     <ErrorBoundary>
       <AppLayout breadcrumbs={breadcrumbs}>
-        <Head title="Employee Portal" />
+        <Head title={onboardingClient ? `${onboardingClient} Employee Onboarding` : "Employee Portal"} />
         <div className="flex h-full flex-1 flex-col gap-4 rounded-xl p-4">
           {showToast && (
             <div
@@ -514,7 +516,7 @@ const handleDownloadTemplate = () => {
 
           <div className="flex flex-col gap-4">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-              <h1 className="text-2xl font-bold">Employee Portal</h1>
+              <h1 className="text-2xl font-bold">{onboardingClient ? `${onboardingClient} Employee Onboarding` : "Employee Portal"}</h1>
               <div className="flex flex-col sm:flex-row gap-4">
                 <ShadcnInput
                   placeholder="Search by employee name, staff ID, or company..."
@@ -557,7 +559,9 @@ const handleDownloadTemplate = () => {
                   }}
                 >
                   <DialogTrigger asChild>
-                    <Button className="w-full sm:w-auto">
+                    <Button className="w-full sm:w-auto" onClick={() => {
+                      if (!editingEmployee && onboardingClient) setData("company", onboardingClient);
+                    }}>
                       <Plus className="h-4 w-4 mr-2" />
                       New Employee
                     </Button>
@@ -613,21 +617,20 @@ const handleDownloadTemplate = () => {
                         </div>
                         <div className="grid gap-2">
                           <Label htmlFor="company">Company</Label>
-                          <Select
-                            value={data.company}
-                            onValueChange={(value) => setData("company", value)}
-                          >
-                            <SelectTrigger id="company">
-                              <SelectValue placeholder="Select a company" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {clients.map((client) => (
-                                <SelectItem key={client} value={client}>
-                                  {client}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
+                          {onboardingClient ? (
+                            <Input id="company" value={onboardingClient} readOnly />
+                          ) : (
+                            <Select value={data.company} onValueChange={(value) => setData("company", value)}>
+                              <SelectTrigger id="company">
+                                <SelectValue placeholder="Select a company" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {clients.map((client) => (
+                                  <SelectItem key={client} value={client}>{client}</SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          )}
                           {errors.company && <p className="text-red-500 text-sm">{errors.company}</p>}
                         </div>
                         <div className="grid gap-2">

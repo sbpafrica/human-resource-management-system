@@ -666,6 +666,42 @@ Route::middleware(['auth'])->group(function () {
 
     // Transsion BFA Routes
     Route::middleware(['auth'])->prefix('transsion-bfa')->name('transsion-bfa.')->group(function () {
+        Route::get('/hr-audit', [App\Http\Controllers\TranssionBfaHrAuditController::class, 'index'])->name('hr-audit.index');
+        Route::prefix('contacts')->name('contacts.')->group(function () {
+            Route::get('/', [EmployeeContactController::class, 'index'])->name('index');
+            Route::post('/', [EmployeeContactController::class, 'store'])->name('store');
+            Route::put('/{staffid}', [EmployeeContactController::class, 'update'])->name('update');
+            Route::delete('/{staffid}', [EmployeeContactController::class, 'destroy'])->name('destroy');
+            Route::post('/bulk-destroy', [EmployeeContactController::class, 'bulkDestroy'])->name('bulk-destroy');
+            Route::post('/bulk-upload', [EmployeeContactController::class, 'bulkUpload'])->name('bulk-upload');
+            Route::get('/export', [EmployeeContactController::class, 'export'])->name('export');
+            Route::get('/download-template', [EmployeeContactController::class, 'downloadTemplate'])->name('download-template');
+        });
+        Route::prefix('pins')->name('pins.')->group(function () {
+            Route::get('/', [EmployeePinController::class, 'index'])->name('index');
+            Route::post('/', [EmployeePinController::class, 'store'])->name('store');
+            Route::post('/send-sms', [EmployeePinController::class, 'sendSms'])->name('send-sms');
+            Route::delete('/{staffid}', [EmployeePinController::class, 'destroy'])->name('destroy');
+            Route::post('/bulk-destroy', [EmployeePinController::class, 'bulkDestroy'])->name('bulk-destroy');
+            Route::post('/bulk-upload', [EmployeePinController::class, 'bulkUpload'])->name('bulk-upload');
+            Route::get('/export', [EmployeePinController::class, 'export'])->name('export');
+            Route::get('/download-template', [EmployeePinController::class, 'downloadTemplate'])->name('download-template');
+        });
+        Route::prefix('contract-renewals')->name('contract-renewals.')->group(function () {
+            Route::get('/', [App\Http\Controllers\TranssionContractRenewalController::class, 'index'])->name('index');
+            Route::post('/', [App\Http\Controllers\TranssionContractRenewalController::class, 'store'])->name('store');
+            Route::get('/create/{id}', [App\Http\Controllers\TranssionContractRenewalController::class, 'create'])->name('create');
+            Route::get('/download-template', [App\Http\Controllers\TranssionContractRenewalController::class, 'downloadTemplate'])->name('download-template');
+            Route::post('/bulk-upload', [App\Http\Controllers\TranssionContractRenewalController::class, 'bulkUpload'])->name('bulk-upload');
+            Route::get('/download/{id}', [App\Http\Controllers\TranssionContractRenewalController::class, 'download'])->name('download');
+            Route::get('/{id}/edit', [App\Http\Controllers\TranssionContractRenewalController::class, 'edit'])->name('edit');
+            Route::put('/{id}', [App\Http\Controllers\TranssionContractRenewalController::class, 'update'])->name('update');
+            Route::delete('/{id}', [App\Http\Controllers\TranssionContractRenewalController::class, 'destroy'])->name('destroy');
+            Route::patch('/{id}/activate', [App\Http\Controllers\TranssionContractRenewalController::class, 'activate'])->name('activate');
+            Route::get('/{id}', [App\Http\Controllers\TranssionContractRenewalController::class, 'show'])->name('show');
+        });
+        Route::get('/national-id', [App\Http\Controllers\TranssionBfaNationalIdController::class, 'index'])->name('national-id.index');
+        Route::post('/national-id', [App\Http\Controllers\TranssionBfaNationalIdController::class, 'update'])->name('national-id.update');
         Route::get('/',                    [App\Http\Controllers\TransbfaPayController::class, 'index'])->name('pay.index');
         Route::post('/upload',             [App\Http\Controllers\TransbfaPayController::class, 'upload'])->name('pay.upload');
         Route::get('/download-template',   [App\Http\Controllers\TransbfaPayController::class, 'downloadTemplate'])->name('pay.download-template');
