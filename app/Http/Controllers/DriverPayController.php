@@ -208,10 +208,10 @@ class DriverPayController extends Controller
             $idxRemarks     = $findCol(['remarks']);
             $idxNewBasic    = $findCol(['newbasic', 'new_basic']);
             $idxSalary      = $findCol(['salary', 'basicsalary']);
-            $idxWeek        = $findCol(['weekdays', 'week', 'weekdaysworked', 'workdays']);
+            $idxWeek        = $findCol(['totalweekdays', 'totalweekday', 'weekdays', 'week', 'weekdaysworked', 'workdays']);
             $idxBasic       = $findCol(['basicghc', 'basic', 'basicsalaryghc', 'basicsalary']);
             $idxAllowance   = $findCol(['allowancesghc', 'allowance', 'allowances']);
-            $idxSat         = $findCol(['sat4dayswith8hr', 'sat', 'saturday']);
+            $idxSat         = $findCol(['satdays', 'satday', 'saturdaydays', 'sat4dayswith8hr', 'sat', 'saturday']);
             $idxSatOT       = $findCol(['satovertime', 'satot', 'saturdayovertime']);
             $idxBasicAll    = $findCol(['basicall', 'basicplusall', 'basicallowance']);
             $idxSsfyee      = $findCol(['ssfemployee55', 'ssfemployee', 'ssfyeed', 'ssfyee']);
