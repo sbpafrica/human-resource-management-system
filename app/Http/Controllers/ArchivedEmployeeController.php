@@ -18,7 +18,7 @@ class ArchivedEmployeeController extends Controller
             return null;
         }
 
-        if ($user->can('view transsion bfa')) {
+        if ($this->isBfaOnlyUser($user)) {
             return ['Transsion BFA', 'Transburkina', 'transburkina', 'transsion-bfa', 'tbfa'];
         }
 

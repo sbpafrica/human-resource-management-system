@@ -35,8 +35,11 @@ class EmployeePortalController extends Controller
     private function assertEmployeeClientAccess($user, ?string $company): void
     {
         if (!$user || $user->is_super_admin) return;
-        if ($user->can('view transsion bfa')) {
+        if ($this->isBfaOnlyUser($user)) {
             abort_unless($this->isBfaCompany($company), 403);
+            return;
+        }
+        if ($this->isBfaCompany($company) && $user->can('view transsion bfa')) {
             return;
         }
         if ($user->clients()->exists()) {
@@ -51,13 +54,17 @@ class EmployeePortalController extends Controller
     private function scopedCompanyNames($user): ?array
     {
         if (!$user || $user->is_super_admin) return null;
-        if ($user->can('view transsion bfa')) {
+        if ($this->isBfaOnlyUser($user)) {
             return ['Transsion BFA', 'Transburkina', 'transburkina', 'transsion-bfa', 'tbfa'];
         }
         if (!$user->clients()->exists()) return null;
-        return $user->clients()->where('is_active', 1)->get()
+        $names = $user->clients()->where('is_active', 1)->get()
             ->flatMap(fn ($client) => [$client->client_name, $client->short_name, $client->client_dbname, $client->slug])
             ->filter()->unique()->values()->all();
+        if ($user->can('view transsion bfa')) {
+            $names = array_values(array_unique(array_merge($names, ['Transsion BFA', 'Transburkina', 'transburkina', 'transsion-bfa', 'tbfa'])));
+        }
+        return $names;
     }
 
     private function scopeEmployeesToUser($query, $user)
@@ -81,7 +88,7 @@ class EmployeePortalController extends Controller
     $clientFilter = in_array(strtolower($requestedClient), ['transsion bfa', 'transburkina'], true)
         ? 'Transsion BFA'
         : '';
-    if (!$user->is_super_admin && $user->can('view transsion bfa')) {
+    if ($this->isBfaOnlyUser($user)) {
         $clientFilter = 'Transsion BFA';
     }
 
@@ -576,7 +583,7 @@ class EmployeePortalController extends Controller
             $employees = $query->get();
 
             $user = $request->user();
-            $isBfa = ($user && !$user->is_super_admin && $user->can('view transsion bfa'))
+            $isBfa = $this->isBfaOnlyUser($user)
                 || $this->isBfaCompany($request->input('client'));
 
             // Create spreadsheet
@@ -779,7 +786,7 @@ public function bulkArchive(Request $request)
         try {
             Log::info('DownloadTemplate method called');
             $user = $request->user();
-            $isBfa = ($user && !$user->is_super_admin && $user->can('view transsion bfa'))
+            $isBfa = $this->isBfaOnlyUser($user)
                 || $this->isBfaCompany($request->input('client'));
 
             // Create template spreadsheet
@@ -890,10 +897,11 @@ public function bulkArchive(Request $request)
 
         try {
             $user = $request->user();
-            $isBfaContext = (!$user->is_super_admin && $user->can('view transsion bfa'))
+            $isBfaContext = $this->isBfaOnlyUser($user)
                 || $this->isBfaCompany($request->input('client'));
             $redirectParams = $isBfaContext ? ['client' => 'Transsion BFA'] : [];
 
+            $hasClientsAssigned = !$user->is_super_admin && $user->clients()->exists();
             $allowedClientNames = $user->is_super_admin
                 ? Client::where('is_active', 1)->pluck('client_name')->toArray()
                 : $user->clients()->where('is_active', 1)->pluck('client_name')->toArray();
@@ -1011,12 +1019,13 @@ public function bulkArchive(Request $request)
                 }
 
                 // 3. Client permission check
-                $bfaOnlyUser = !$user->is_super_admin && $user->can('view transsion bfa');
+                $bfaOnlyUser = $this->isBfaOnlyUser($user);
                 if ($bfaOnlyUser && !$this->isBfaCompany($company)) {
                     $errors[] = "Row {$rowNum}: Transsion BFA users can only onboard BFA employees.";
                     continue;
                 }
-                if (!$bfaOnlyUser && !$user->is_super_admin && !in_array($company, $allowedClientNames)) {
+                $isAllowedBfa = $this->isBfaCompany($company) && $user->can('view transsion bfa');
+                if (!$bfaOnlyUser && !$user->is_super_admin && $hasClientsAssigned && !$isAllowedBfa && !in_array($company, $allowedClientNames)) {
                     $errors[] = "Row {$rowNum}: You do not have permission to upload employees for client '{$company}'.";
                     continue;
                 }
@@ -1042,9 +1051,10 @@ public function bulkArchive(Request $request)
                     'gpsaddress' => $gpsaddress,
                 ];
 
+                $skipFrenchCheck = $bfaOnlyUser || $this->isBfaCompany($company);
                 $hasAccentError = false;
                 foreach ($fieldsToCheck as $fieldName => $fieldVal) {
-                    if (!$bfaOnlyUser && $fieldVal && preg_match('/[ÂÊÎÔÛâêîôû]/u', $fieldVal)) {
+                    if (!$skipFrenchCheck && $fieldVal && preg_match('/[ÂÊÎÔÛâêîôû]/u', $fieldVal)) {
                         $errors[] = "Row {$rowNum}: French accented characters (Â, Ê, Î, Ô, Û, â, ê, î, ô, û) are not allowed in {$fieldName}.";
                         $hasAccentError = true;
                         break;

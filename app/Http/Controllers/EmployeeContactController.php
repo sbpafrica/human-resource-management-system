@@ -44,7 +44,7 @@ class EmployeeContactController extends Controller
             return null;
         }
 
-        if ($user->can('view transsion bfa')) {
+        if ($this->isBfaOnlyUser($user)) {
             return $this->bfaClientNames();
         }
 

@@ -63,10 +63,10 @@ class GenericContractController extends Controller implements HasMiddleware
         $clientName = $this->getClientName($client);
 
         $user = $request->user();
-        if ($user && !$user->is_super_admin && $user->can('view transsion bfa')) {
+        if ($this->isBfaOnlyUser($user)) {
             abort_unless($this->isBfaClientLabel($client), 403);
         }
-        if ($user && !$user->is_super_admin && !$user->can('view transsion bfa') && $user->clients()->exists()) {
+        if ($user && !$user->is_super_admin && !$this->isBfaOnlyUser($user) && $user->clients()->exists()) {
             $allowedClient = $user->clients()->where('is_active', 1)->get()->contains(function ($assigned) use ($client, $clientName) {
                 $labels = [$assigned->client_name, $assigned->short_name, $assigned->client_dbname, $assigned->slug];
                 $assignedBfa = collect($labels)->filter()->contains(fn ($label) => $this->isBfaClientLabel((string) $label));

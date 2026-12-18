@@ -18,8 +18,11 @@ class ContractController extends Controller
         if (!$user || $user->is_super_admin) {
             return true;
         }
-        if ($user->can('view transsion bfa')) {
+        if ($this->isBfaOnlyUser($user)) {
             return $this->isBfaClientLabel($client);
+        }
+        if ($user->can('view transsion bfa') && $this->isBfaClientLabel($client)) {
+            return true;
         }
         if (!$user->clients()->exists()) {
             return true;
