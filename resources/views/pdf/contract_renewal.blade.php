@@ -160,7 +160,7 @@
             </tr>
             <tr>
                 <td>Antoinette Awuku <br>HR-SBP Africa Ltd.<br>({{ $issuedate }})</td>
-                <td>{{ $employeename }}.<br>({{ $datecreated }})</td>
+                <td>{{ $employeename }}.<br>({{ $datecreated ?? $issuedate ?? '' }})</td>
             </tr>
         </table>
     </div>

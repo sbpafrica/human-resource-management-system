@@ -173,6 +173,7 @@ class ContractRenewalController extends Controller implements HasMiddleware
             'location'     => $renewal->enddate ?? 'N/A',
             'adjusted'     => $renewal->expireddate ?? 'N/A',
             'basic'        => $renewal->employername ?? 'N/A',
+            'datecreated'  => $renewal->created_at ? Carbon::parse($renewal->created_at)->format('F d, Y') : ($renewal->issuedate ? Carbon::parse($renewal->issuedate)->format('F d, Y') : 'N/A'),
             'signature'    => $request->input('no_signature') ? null : $renewal->signature,
         ];
 
