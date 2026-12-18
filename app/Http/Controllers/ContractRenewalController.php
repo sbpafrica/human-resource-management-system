@@ -6,6 +6,7 @@ use App\Models\MelcomContractRenewal;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -26,6 +27,15 @@ class ContractRenewalController extends Controller implements HasMiddleware
     public function index(Request $request)
     {
         $query = MelcomContractRenewal::query();
+        if (Schema::hasColumn('contractmelcomemprenew', 'client')) {
+            $query->where(function ($q) {
+                $q->whereNull('client')
+                    ->orWhere('client', '')
+                    ->orWhere('client', 'like', '%Melcom%');
+            });
+        }
+
+        $totalRecords = (clone $query)->count();
 
         if ($search = $request->input('search')) {
             $query->where(function ($q) use ($search) {
@@ -45,8 +55,6 @@ class ContractRenewalController extends Controller implements HasMiddleware
         if (!in_array($order, ['asc', 'desc'])) {
             $order = 'asc';
         }
-
-        $totalRecords = MelcomContractRenewal::count();
 
         $searchCount = $search ? (clone $query)->count() : null;
 
@@ -86,7 +94,7 @@ class ContractRenewalController extends Controller implements HasMiddleware
             'email'        => 'nullable|email|max:100',
         ]);
 
-        MelcomContractRenewal::create([
+        $createData = [
             'id'           => $validated['id'],
             'employeename' => $validated['employeename'],
             'position1'    => $validated['position1'],
@@ -98,9 +106,14 @@ class ContractRenewalController extends Controller implements HasMiddleware
             'hremail'      => $validated['hremail'],
             'email'        => $validated['email'] ?? null,
             'activate'     => '1',
-        ]);
+        ];
+        if (Schema::hasColumn('contractmelcomemprenew', 'client') && $request->filled('client')) {
+            $createData['client'] = trim((string) $request->input('client'));
+        }
 
-        return redirect()->route('contract_renewals.index')
+        MelcomContractRenewal::create($createData);
+
+        return redirect()->back()
             ->with('success', 'Contract renewal created successfully.');
     }
 
@@ -143,7 +156,7 @@ class ContractRenewalController extends Controller implements HasMiddleware
             'email'        => $validated['email'] ?? null,
         ]);
 
-        return redirect()->route('contract_renewals.index')
+        return redirect()->back()
             ->with('success', 'Contract renewal updated successfully.');
     }
 
@@ -152,7 +165,7 @@ class ContractRenewalController extends Controller implements HasMiddleware
         $renewal = MelcomContractRenewal::where('id', $primary_id)->firstOrFail();
         $renewal->delete();
 
-        return redirect()->route('contract_renewals.index')
+        return redirect()->back()
             ->with('success', 'Contract renewal deleted successfully.');
     }
 
@@ -305,6 +318,9 @@ class ContractRenewalController extends Controller implements HasMiddleware
             $created = 0;
             $skipped = 0;
 
+            $hasClientCol = Schema::hasColumn('contractmelcomemprenew', 'client');
+            $clientName = trim((string) $request->input('client', ''));
+
             foreach ($rows as $row) {
                 $data = array_combine($headers, $row);
 
@@ -319,7 +335,7 @@ class ContractRenewalController extends Controller implements HasMiddleware
                     continue;
                 }
 
-                MelcomContractRenewal::create([
+                $createData = [
                     'id'           => $data['id'],
                     'employeename' => $data['employeename'] ?? '',
                     'position1'    => $data['position1'] ?? '',
@@ -331,18 +347,23 @@ class ContractRenewalController extends Controller implements HasMiddleware
                     'hremail'      => $data['hremail'] ?? '',
                     'email'        => $data['email'] ?? null,
                     'activate'     => '1',
-                ]);
+                ];
+                if ($hasClientCol && $clientName !== '') {
+                    $createData['client'] = $clientName;
+                }
+
+                MelcomContractRenewal::create($createData);
 
                 $created++;
             }
 
-            return redirect()->route('contract_renewals.index')
+            return redirect()->back()
                 ->with('success', "Bulk upload complete: {$created} created, {$skipped} skipped.");
 
         } catch (\Exception $e) {
             Log::error('Bulk upload failed: ' . $e->getMessage());
 
-            return redirect()->route('contract_renewals.index')
+            return redirect()->back()
                 ->with('error', 'Bulk upload failed: ' . $e->getMessage());
         }
     }

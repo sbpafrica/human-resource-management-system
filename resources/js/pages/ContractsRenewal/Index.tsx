@@ -243,7 +243,7 @@ export default function ContractRenewals({
         },
       });
     } else {
-      post(route("contract_renewals.store"), {
+      post(route("contract_renewals.store", clientName ? { client: clientName } : {}), {
         onSuccess: () => {
           setIsOpen(false);
           reset();
@@ -295,7 +295,7 @@ export default function ContractRenewals({
   const handleBulkUpload = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (bulkUploadForm.data.file) {
-      bulkUploadForm.post(route("contract_renewals.bulk-upload"), {
+      bulkUploadForm.post(route("contract_renewals.bulk-upload", clientName ? { client: clientName } : {}), {
         forceFormData: true,
         onSuccess: () => {
           setIsBulkUploadOpen(false);

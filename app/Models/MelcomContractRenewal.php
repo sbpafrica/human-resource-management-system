@@ -19,6 +19,7 @@ class MelcomContractRenewal extends Model
 
     protected $fillable = [
         'id',
+        'client',
         'employeename',
         'position1',
         'startdate',

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Contract;
 use App\Models\MelcomContractRenewal;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 use Inertia\Inertia;
 use Illuminate\Routing\Controllers\HasMiddleware;
 
@@ -145,11 +146,23 @@ class GenericContractController extends Controller implements HasMiddleware
         $clientName = $this->getClientName($client);
 
         $query = MelcomContractRenewal::query();
-        // Since contractmelcomemprenew doesn't store client name by default, 
-        // we can filter if client is Melcom or match employername/position1 if applicable.
         $isMelcom = stripos($client, 'melcom') !== false || stripos($clientName, 'melcom') !== false;
-        if (!$isMelcom) {
-            $query->whereRaw('1 = 0'); // Empty set for other clients
+        if (Schema::hasColumn('contractmelcomemprenew', 'client')) {
+            if ($isMelcom) {
+                $query->where(function ($q) {
+                    $q->whereNull('client')
+                        ->orWhere('client', '')
+                        ->orWhere('client', 'like', '%Melcom%');
+                });
+            } else {
+                $query->where(function ($q) use ($clientName, $client) {
+                    $q->where('client', $clientName)
+                        ->orWhere('client', $client)
+                        ->orWhere('client', 'like', "%{$clientName}%");
+                });
+            }
+        } elseif (!$isMelcom) {
+            $query->whereRaw('1 = 0'); // Empty set until client column migration is run
         }
 
         $totalRecords = (clone $query)->count();
