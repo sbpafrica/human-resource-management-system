@@ -175,10 +175,15 @@ class ContractRenewalController extends Controller implements HasMiddleware
 
         $firstname = ucfirst(strtolower(explode(' ', trim($renewal->employeename))[0]));
 
+        $clientName = trim((string) ($renewal->client ?? ''));
+        $isNonMelcom = $clientName !== '' && stripos($clientName, 'melcom') === false;
+
         $data = [
             'employeename' => $renewal->employeename,
             'firstname'    => $firstname,
             'position'     => $renewal->position1,
+            'clientName'   => $clientName ?: 'SBP Africa Ltd.',
+            'hremail'      => $renewal->hremail ?? 'hr.sbpafrica@gmail.com',
             'startdate'    => $renewal->startdate ? Carbon::parse($renewal->startdate)->format('F d, Y') : 'N/A',
             'enddate'      => $renewal->enddate ? Carbon::parse($renewal->enddate)->format('F d, Y') : 'N/A',
             'issuedate'    => $renewal->issuedate ? Carbon::parse($renewal->issuedate)->format('F d, Y') : 'N/A',
@@ -190,7 +195,8 @@ class ContractRenewalController extends Controller implements HasMiddleware
             'signature'    => $request->input('no_signature') ? null : $renewal->signature,
         ];
 
-        $pdf = Pdf::loadView('pdf.contract_renewal', $data)
+        $view = $isNonMelcom ? 'pdf.olamfood-contract-renewal' : 'pdf.contract_renewal';
+        $pdf = Pdf::loadView($view, $data)
             ->setPaper('a4', 'portrait');
 
         $filename = "contract_renewal_{$primary_id}.pdf";
