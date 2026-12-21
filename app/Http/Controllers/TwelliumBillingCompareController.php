@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Services\AI\GrokAiClient;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use PhpOffice\PhpSpreadsheet\IOFactory;
@@ -14,17 +16,68 @@ use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 class TwelliumBillingCompareController extends Controller
 {
     private const TEMP_DIR = 'twellium_compare';
+    private const EXPORTS_DIR = 'twellium_compare_exports';
 
     public function index()
     {
-        return Inertia::render('Twelliumpay/BillingCompare');
+        return Inertia::render('Twelliumpay/BillingCompare', [
+            'availableMonths' => $this->getAvailableTwelliumMonths(),
+            'availableCompanies' => $this->getAvailableEmployeeCompanies(),
+            'generatedFiles' => $this->listGeneratedFiles(),
+        ]);
+    }
+
+    public function searchEmployees(Request $request)
+    {
+        $q = trim((string) $request->input('q', ''));
+        $company = trim((string) $request->input('company', 'all'));
+
+        if (mb_strlen($q) < 2) {
+            return response()->json(['employees' => []]);
+        }
+
+        if (!Schema::hasTable('newemployeedata')) {
+            return response()->json(['employees' => []]);
+        }
+
+        $query = DB::table('newemployeedata')
+            ->select(['staffid', 'employeename', 'company', 'shop', 'position'])
+            ->whereNotNull('staffid')
+            ->where('staffid', '!=', '')
+            ->where(function ($sub) use ($q) {
+                $sub->where('employeename', 'LIKE', "%{$q}%")
+                    ->orWhere('staffid', 'LIKE', "%{$q}%");
+            });
+
+        if ($company === 'twellium_auto') {
+            $query->where(function ($sub) {
+                $sub->where('company', 'LIKE', '%twellium%')
+                    ->orWhere('staffid', 'LIKE', 'SBPTWLM%');
+            });
+        } elseif ($company !== '' && $company !== 'all') {
+            $query->where(function ($sub) use ($company) {
+                $sub->where('company', $company)
+                    ->orWhere('company', 'LIKE', "%{$company}%");
+            });
+        }
+
+        $employees = $query->orderBy('employeename')->limit(25)->get();
+
+        return response()->json([
+            'employees' => $employees,
+        ]);
     }
 
     public function analyze(Request $request)
     {
+        $sourceMode = $request->input('source_mode', 'employee_db');
+
         $request->validate([
+            'source_mode' => ['nullable', 'in:employee_db,database,excel'],
             'doc1' => ['required', 'file', 'mimes:xlsx,xls', 'max:20480'],
-            'doc2' => ['required', 'file', 'mimes:xlsx,xls', 'max:20480'],
+            'company' => ['nullable', 'string', 'max:150'],
+            'month' => [$sourceMode === 'database' ? 'required' : 'nullable', 'date_format:Y-m'],
+            'doc2' => [$sourceMode === 'excel' ? 'required' : 'nullable', 'file', 'mimes:xlsx,xls', 'max:20480'],
         ]);
 
         $this->cleanupOldTempFiles();
@@ -36,32 +89,48 @@ class TwelliumBillingCompareController extends Controller
         }
 
         $doc1Ext = $request->file('doc1')->getClientOriginalExtension() ?: 'xlsx';
-        $doc2Ext = $request->file('doc2')->getClientOriginalExtension() ?: 'xlsx';
         $doc1Path = $dir . '/' . $token . '_doc1.' . $doc1Ext;
-        $doc2Path = $dir . '/' . $token . '_doc2.' . $doc2Ext;
-
         $request->file('doc1')->move($dir, $token . '_doc1.' . $doc1Ext);
-        $request->file('doc2')->move($dir, $token . '_doc2.' . $doc2Ext);
 
+        $doc2Path = null;
         try {
             $doc1Parsed = $this->parseDoc1($doc1Path);
-            $doc2Parsed = $this->parseDoc2($doc2Path);
+
+            if ($sourceMode === 'employee_db') {
+                $doc2Parsed = $this->loadFromEmployeeDatabase($request->input('company', 'twellium_auto'));
+                $doc2Filename = $doc2Parsed['sheet_name'];
+            } elseif ($sourceMode === 'database') {
+                $doc2Parsed = $this->loadFromDatabase($request->input('month'));
+                $doc2Filename = $doc2Parsed['sheet_name'];
+            } else {
+                $doc2Ext = $request->file('doc2')->getClientOriginalExtension() ?: 'xlsx';
+                $doc2Path = $dir . '/' . $token . '_doc2.' . $doc2Ext;
+                $request->file('doc2')->move($dir, $token . '_doc2.' . $doc2Ext);
+                $doc2Parsed = $this->parseDoc2($doc2Path);
+                $doc2Filename = $request->file('doc2')->getClientOriginalName();
+            }
         } catch (\Throwable $e) {
             @unlink($doc1Path);
-            @unlink($doc2Path);
+            if ($doc2Path) {
+                @unlink($doc2Path);
+            }
             return response()->json([
-                'message' => 'Failed to parse uploaded Excel files: ' . $e->getMessage(),
+                'message' => $e->getMessage(),
             ], 422);
         }
 
-        $comparison = $this->compareDocuments($doc1Parsed['rows'], $doc2Parsed['rows']);
+        $comparison = $this->compareDocuments(
+            $doc1Parsed['rows'],
+            $doc2Parsed['rows'],
+            (bool) ($doc2Parsed['has_financials'] ?? true)
+        );
 
         $meta = [
             'doc1_path' => $doc1Path,
             'doc1_header_row' => $doc1Parsed['header_row'],
             'doc1_id_col' => $doc1Parsed['id_col'],
             'doc1_filename' => $request->file('doc1')->getClientOriginalName(),
-            'doc2_filename' => $request->file('doc2')->getClientOriginalName(),
+            'doc2_filename' => $doc2Filename,
             'matches' => $comparison['matches_map'],
             'unmatched_doc1_rows' => $comparison['unmatched_doc1_rows'],
             'unmatched_doc1_details' => array_values(array_filter(
@@ -80,6 +149,7 @@ class TwelliumBillingCompareController extends Controller
 
         return response()->json([
             'token' => $token,
+            'source_mode' => $sourceMode,
             'doc1_meta' => $doc1Parsed['meta'],
             'doc2_meta' => [
                 'sheet_name' => $doc2Parsed['sheet_name'],
@@ -281,14 +351,308 @@ PROMPT;
             }
         }
 
-        $filename = 'twellium_billing_matched_' . now()->format('Ymd_His') . '.xlsx';
-        $writer = new Xlsx($spreadsheet);
+        $exportDir = storage_path('app/private/' . self::EXPORTS_DIR);
+        if (!is_dir($exportDir)) {
+            mkdir($exportDir, 0755, true);
+        }
 
-        return response()->streamDownload(function () use ($writer) {
-            $writer->save('php://output');
-        }, $filename, [
+        $filename = 'twellium_billing_matched_' . now()->format('Ymd_His') . '.xlsx';
+        $exportPath = $exportDir . '/' . $filename;
+        $writer = new Xlsx($spreadsheet);
+        $writer->save($exportPath);
+
+        return response()->download($exportPath, $filename, [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         ]);
+    }
+
+    public function listDownloads()
+    {
+        return response()->json([
+            'files' => $this->listGeneratedFiles(),
+        ]);
+    }
+
+    public function downloadFile(string $filename)
+    {
+        $safeName = basename($filename);
+        if (!str_ends_with(strtolower($safeName), '.xlsx')) {
+            abort(404);
+        }
+
+        $path = storage_path('app/private/' . self::EXPORTS_DIR . '/' . $safeName);
+        if (!is_file($path)) {
+            abort(404, 'Generated file not found.');
+        }
+
+        return response()->download($path, $safeName, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ]);
+    }
+
+    public function deleteFile(string $filename)
+    {
+        $safeName = basename($filename);
+        if (!str_ends_with(strtolower($safeName), '.xlsx')) {
+            return response()->json(['message' => 'Invalid file name.'], 422);
+        }
+
+        $path = storage_path('app/private/' . self::EXPORTS_DIR . '/' . $safeName);
+        if (is_file($path)) {
+            @unlink($path);
+        }
+
+        return response()->json([
+            'message' => 'File deleted.',
+            'files' => $this->listGeneratedFiles(),
+        ]);
+    }
+
+    public function deleteSession(string $token)
+    {
+        $safeToken = basename($token);
+        $dir = storage_path('app/private/' . self::TEMP_DIR);
+        foreach (glob($dir . '/' . $safeToken . '_*') ?: [] as $file) {
+            if (is_file($file)) {
+                @unlink($file);
+            }
+        }
+
+        return response()->json(['message' => 'Comparison session cleared.']);
+    }
+
+    private function listGeneratedFiles(): array
+    {
+        $dir = storage_path('app/private/' . self::EXPORTS_DIR);
+        if (!is_dir($dir)) {
+            return [];
+        }
+
+        $files = [];
+        foreach (glob($dir . '/*.xlsx') ?: [] as $path) {
+            if (!is_file($path)) {
+                continue;
+            }
+            $files[] = [
+                'filename' => basename($path),
+                'size_bytes' => filesize($path) ?: 0,
+                'created_at' => date('Y-m-d H:i:s', filemtime($path) ?: time()),
+                'mtime' => filemtime($path) ?: 0,
+            ];
+        }
+
+        usort($files, fn ($a, $b) => $b['mtime'] <=> $a['mtime']);
+        return array_map(fn ($f) => [
+            'filename' => $f['filename'],
+            'size_bytes' => $f['size_bytes'],
+            'created_at' => $f['created_at'],
+        ], $files);
+    }
+
+    private function getAvailableTwelliumMonths(): array
+    {
+        $months = [];
+        try {
+            $tables = DB::select("SHOW TABLES LIKE 'twellium%'");
+            foreach ($tables as $t) {
+                $name = (string) array_values((array) $t)[0];
+                if (preg_match('/^twellium([a-z]+)(\d{2})$/', $name, $m)) {
+                    try {
+                        $date = Carbon::createFromFormat('F y', ucfirst($m[1]) . ' ' . $m[2]);
+                        $months[] = [
+                            'month' => $date->format('Y-m'),
+                            'label' => $date->format('F Y'),
+                            'table' => $name,
+                        ];
+                    } catch (\Throwable) {
+                        // Ignore non-monthly tables
+                    }
+                }
+            }
+        } catch (\Throwable) {
+            return [];
+        }
+
+        usort($months, fn ($a, $b) => strcmp($b['month'], $a['month']));
+        return $months;
+    }
+
+    private function loadFromDatabase(string $month): array
+    {
+        $date = Carbon::createFromFormat('Y-m', $month);
+        $tableName = 'twellium' . strtolower($date->format('F')) . $date->format('y');
+
+        if (!Schema::hasTable($tableName)) {
+            throw new \RuntimeException(
+                "No Twellium payroll table found in database for {$date->format('F Y')} ({$tableName}). Please upload payroll for that month first or switch to Excel mode."
+            );
+        }
+
+        $cols = array_flip(Schema::getColumnListing($tableName));
+        $records = DB::table($tableName)->get();
+
+        if ($records->isEmpty()) {
+            throw new \RuntimeException("Database table {$tableName} has 0 records.");
+        }
+
+        $parsedRows = [];
+        $idx = 1;
+        foreach ($records as $r) {
+            $staffId = trim((string) ($r->employ ?? ''));
+            $name = trim((string) ($r->name ?? ''));
+            if ($staffId === '' || $name === '') {
+                continue;
+            }
+
+            $gfl = isset($cols['gfl']) ? $this->toFloat($r->gfl) : 0.0;
+            $nhil = isset($cols['nhil']) ? $this->toFloat($r->nhil) : 0.0;
+
+            $parsedRows[] = [
+                'row_number' => $idx++,
+                'staff_id' => $staffId,
+                'name' => $name,
+                'department' => trim((string) ($r->department ?? '')),
+                'basic' => isset($cols['basic']) ? $this->toFloat($r->basic) : 0.0,
+                'earned' => isset($cols['basic_earned']) ? $this->toFloat($r->basic_earned) : 0.0,
+                'food_allow' => isset($cols['food_allowance']) ? $this->toFloat($r->food_allowance) : 0.0,
+                'ssf' => isset($cols['ssf']) ? $this->toFloat($r->ssf) : 0.0,
+                'med' => isset($cols['medical_insurance']) ? $this->toFloat($r->medical_insurance) : 0.0,
+                'wmc' => isset($cols['workmens_compensation']) ? $this->toFloat($r->workmens_compensation) : 0.0,
+                'risk_allow' => isset($cols['risk_allowance']) ? $this->toFloat($r->risk_allowance) : 0.0,
+                'eoy' => isset($cols['end_of_year']) ? $this->toFloat($r->end_of_year) : 0.0,
+                'staff_cost' => isset($cols['staff_cost']) ? $this->toFloat($r->staff_cost) : 0.0,
+                'mgt_fee' => isset($cols['mgt_fee']) ? $this->toFloat($r->mgt_fee) : 0.0,
+                'gfl_nhil' => round($gfl + $nhil, 2),
+                'vat' => isset($cols['vat']) ? $this->toFloat($r->vat) : 0.0,
+                'c2c' => isset($cols['c2c']) ? $this->toFloat($r->c2c) : 0.0,
+                'net_pay' => isset($cols['netpay']) ? $this->toFloat($r->netpay) : 0.0,
+            ];
+        }
+
+        return [
+            'sheet_name' => "DB: {$tableName} ({$date->format('F Y')})",
+            'shifted_covid_detected' => false,
+            'has_financials' => true,
+            'rows' => $parsedRows,
+        ];
+    }
+
+    private function getAvailableEmployeeCompanies(): array
+    {
+        try {
+            if (Schema::hasTable('client')) {
+                $clients = DB::table('client')
+                    ->where('is_active', 1)
+                    ->orderBy('display_order')
+                    ->orderBy('client_name')
+                    ->get(['client_name', 'short_name']);
+
+                $names = [];
+                foreach ($clients as $c) {
+                    $label = trim((string) ($c->short_name ?: $c->client_name));
+                    if ($label !== '' && !in_array($label, $names, true)) {
+                        $names[] = $label;
+                    }
+                }
+                if (!empty($names)) {
+                    return $names;
+                }
+            }
+
+            if (!Schema::hasTable('newemployeedata')) {
+                return [];
+            }
+
+            return DB::table('newemployeedata')
+                ->whereNotNull('company')
+                ->where('company', '!=', '')
+                ->selectRaw('DISTINCT TRIM(company) as company_name')
+                ->orderBy('company_name')
+                ->pluck('company_name')
+                ->filter(fn ($v) => trim((string) $v) !== '')
+                ->values()
+                ->all();
+        } catch (\Throwable) {
+            return [];
+        }
+    }
+
+    private function loadFromEmployeeDatabase(?string $companyFilter): array
+    {
+        if (!Schema::hasTable('newemployeedata')) {
+            throw new \RuntimeException('Employee table (newemployeedata) not found in database.');
+        }
+
+        $query = DB::table('newemployeedata')
+            ->select(['staffid', 'employeename', 'company', 'shop', 'position'])
+            ->whereNotNull('staffid')
+            ->where('staffid', '!=', '')
+            ->whereNotNull('employeename')
+            ->where('employeename', '!=', '');
+
+        $filter = trim((string) $companyFilter);
+        if ($filter === '' || $filter === 'twellium_auto') {
+            $query->where(function ($q) {
+                $q->where('company', 'LIKE', '%twellium%')
+                  ->orWhere('staffid', 'LIKE', 'SBPTWLM%');
+            });
+            $label = 'Twellium (newemployeedata)';
+        } elseif ($filter === 'all') {
+            $label = 'All Companies (newemployeedata)';
+        } else {
+            $query->where(function ($q) use ($filter) {
+                $q->where('company', $filter)
+                  ->orWhere('company', 'LIKE', "%{$filter}%");
+            });
+            $label = "{$filter} (newemployeedata)";
+        }
+
+        $records = $query->get();
+        if ($records->isEmpty()) {
+            throw new \RuntimeException("No employee records found in newemployeedata for filter: {$label}.");
+        }
+
+        $parsedRows = [];
+        $idx = 1;
+        foreach ($records as $r) {
+            $staffId = trim((string) $r->staffid);
+            $name = trim((string) $r->employeename);
+            if ($staffId === '' || $name === '') {
+                continue;
+            }
+            $deptParts = array_filter([
+                trim((string) ($r->position ?? '')),
+                trim((string) ($r->shop ?? '')),
+            ]);
+
+            $parsedRows[] = [
+                'row_number' => $idx++,
+                'staff_id' => $staffId,
+                'name' => $name,
+                'department' => implode(' — ', $deptParts) ?: trim((string) ($r->company ?? '')),
+                'basic' => 0.0,
+                'earned' => 0.0,
+                'food_allow' => 0.0,
+                'ssf' => 0.0,
+                'med' => 0.0,
+                'wmc' => 0.0,
+                'risk_allow' => 0.0,
+                'eoy' => 0.0,
+                'staff_cost' => 0.0,
+                'mgt_fee' => 0.0,
+                'gfl_nhil' => 0.0,
+                'vat' => 0.0,
+                'c2c' => 0.0,
+                'net_pay' => 0.0,
+            ];
+        }
+
+        return [
+            'sheet_name' => $label,
+            'shifted_covid_detected' => false,
+            'has_financials' => false,
+            'rows' => $parsedRows,
+        ];
     }
 
     private function parseDoc1(string $path): array
@@ -548,7 +912,7 @@ PROMPT;
         ];
     }
 
-    private function compareDocuments(array $doc1Rows, array $doc2Rows): array
+    private function compareDocuments(array $doc1Rows, array $doc2Rows, bool $compareFinancials = true): array
     {
         $exactIndex = [];
         $tokenIndex = [];
@@ -612,7 +976,7 @@ PROMPT;
                 $matchedCount++;
                 $matchesMap[(string) $r1['row_number']] = $r2['staff_id'];
 
-                $diffs = $this->computeDiffs($r1, $r2);
+                $diffs = $compareFinancials ? $this->computeDiffs($r1, $r2) : [];
                 if (!empty($diffs)) {
                     $diffCount++;
                 }
@@ -630,11 +994,11 @@ PROMPT;
                     'has_diffs' => !empty($diffs),
                     'diffs' => $diffs,
                     'doc1_basic' => $r1['basic'],
-                    'doc2_basic' => $r2['basic'],
+                    'doc2_basic' => $compareFinancials ? $r2['basic'] : null,
                     'doc1_cost' => $r1['cost'],
-                    'doc2_cost' => $r2['staff_cost'],
+                    'doc2_cost' => $compareFinancials ? $r2['staff_cost'] : null,
                     'doc1_total' => $r1['total'],
-                    'doc2_c2c' => $r2['c2c'],
+                    'doc2_c2c' => $compareFinancials ? $r2['c2c'] : null,
                 ];
             } else {
                 $unmatchedDoc1Rows[] = $r1['row_number'];

@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { Head, Link } from "@inertiajs/react";
 import AppLayout from "@/layouts/app-layout";
 import { Button } from "@/components/ui/button";
@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
   ArrowLeft,
@@ -13,12 +14,43 @@ import {
   CheckCircle2,
   AlertTriangle,
   XCircle,
+  Database,
   Download,
   FileSpreadsheet,
   Loader2,
   Search,
   Sparkles,
+  Trash2,
+  Copy,
+  Check,
+  UserSearch,
 } from "lucide-react";
+
+interface AvailableMonth {
+  month: string;
+  label: string;
+  table: string;
+}
+
+interface GeneratedFile {
+  filename: string;
+  size_bytes: number;
+  created_at: string;
+}
+
+interface EmployeeSearchResult {
+  staffid: string;
+  employeename: string;
+  company: string | null;
+  shop: string | null;
+  position: string | null;
+}
+
+interface Props {
+  availableMonths?: AvailableMonth[];
+  availableCompanies?: string[];
+  generatedFiles?: GeneratedFile[];
+}
 
 interface DiffItem {
   field: string;
@@ -111,7 +143,16 @@ const breadcrumbs = [
 
 const PAGE_SIZE = 50;
 
-export default function BillingCompare() {
+export default function BillingCompare({
+  availableMonths = [],
+  availableCompanies = [],
+  generatedFiles: initialGeneratedFiles = [],
+}: Props) {
+  const [sourceMode, setSourceMode] = useState<"employee_db" | "database" | "excel">("employee_db");
+  const [selectedCompany, setSelectedCompany] = useState<string>("twellium_auto");
+  const [selectedMonth, setSelectedMonth] = useState<string>(
+    availableMonths[0]?.month || new Date().toISOString().slice(0, 7)
+  );
   const [doc1File, setDoc1File] = useState<File | null>(null);
   const [doc2File, setDoc2File] = useState<File | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
@@ -120,6 +161,19 @@ export default function BillingCompare() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<AnalyzeResponse | null>(null);
   const [aiResult, setAiResult] = useState<AiAssistResponse | null>(null);
+  const [generatedFiles, setGeneratedFiles] = useState<GeneratedFile[]>(initialGeneratedFiles);
+  const [deletingFile, setDeletingFile] = useState<string | null>(null);
+
+  // Live Employee Name Search (newemployeedata)
+  const [empSearchQuery, setEmpSearchQuery] = useState("");
+  const [empSearchCompany, setEmpSearchCompany] = useState("all");
+  const [empSearchResults, setEmpSearchResults] = useState<EmployeeSearchResult[]>([]);
+  const [empSearching, setEmpSearching] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // Inline name-search picker for flagged/fuzzy rows
+  const [pickerRow, setPickerRow] = useState<number | null>(null);
+  const [pickerQuery, setPickerQuery] = useState("");
 
   const [activeTab, setActiveTab] = useState<FilterTab>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -129,10 +183,55 @@ export default function BillingCompare() {
   const getCsrfToken = () =>
     document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") || "";
 
+  useEffect(() => {
+    const q = empSearchQuery.trim();
+    if (q.length < 2) {
+      setEmpSearchResults([]);
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      setEmpSearching(true);
+      try {
+        const params = new URLSearchParams({
+          q,
+          company: empSearchCompany,
+        });
+        const res = await fetch(`/twelliumpay/billing-compare/search-employees?${params.toString()}`, {
+          headers: { Accept: "application/json" },
+        });
+        if (res.ok) {
+          const data = await res.json();
+          setEmpSearchResults(data.employees || []);
+        }
+      } catch {
+        // Ignore transient search errors
+      } finally {
+        setEmpSearching(false);
+      }
+    }, 250);
+
+    return () => clearTimeout(timer);
+  }, [empSearchQuery, empSearchCompany]);
+
+  const handleCopyStaffId = (id: string) => {
+    navigator.clipboard?.writeText(id);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 1500);
+  };
+
   const handleAnalyze = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!doc1File || !doc2File) {
-      setErrorMsg("Please select both Excel files before comparing.");
+    if (!doc1File) {
+      setErrorMsg("Please select Document 1 (Client Billing Sheet).");
+      return;
+    }
+    if (sourceMode === "database" && !selectedMonth) {
+      setErrorMsg("Please select a Twellium payroll month from the database.");
+      return;
+    }
+    if (sourceMode === "excel" && !doc2File) {
+      setErrorMsg("Please select Document 2 (Excel) or switch to Database mode.");
       return;
     }
 
@@ -145,8 +244,15 @@ export default function BillingCompare() {
 
     try {
       const formData = new FormData();
+      formData.append("source_mode", sourceMode);
       formData.append("doc1", doc1File);
-      formData.append("doc2", doc2File);
+      if (sourceMode === "employee_db") {
+        formData.append("company", selectedCompany);
+      } else if (sourceMode === "database") {
+        formData.append("month", selectedMonth);
+      } else if (doc2File) {
+        formData.append("doc2", doc2File);
+      }
 
       const res = await fetch("/twelliumpay/billing-compare/analyze", {
         method: "POST",
@@ -245,11 +351,73 @@ export default function BillingCompare() {
       a.click();
       a.remove();
       window.URL.revokeObjectURL(url);
+
+      // Refresh saved generated files list
+      const listRes = await fetch("/twelliumpay/billing-compare/downloads", {
+        headers: { Accept: "application/json" },
+      });
+      if (listRes.ok) {
+        const listData = await listRes.json();
+        setGeneratedFiles(listData.files || []);
+      }
     } catch (err: any) {
       setErrorMsg(err.message || "Export failed.");
     } finally {
       setExporting(false);
     }
+  };
+
+  const handleDeleteGeneratedFile = async (filename: string) => {
+    setDeletingFile(filename);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(
+        `/twelliumpay/billing-compare/downloads/${encodeURIComponent(filename)}`,
+        {
+          method: "DELETE",
+          headers: {
+            "X-CSRF-TOKEN": getCsrfToken(),
+            Accept: "application/json",
+          },
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.message || "Failed to delete file.");
+      }
+      setGeneratedFiles(data.files || []);
+    } catch (err: any) {
+      setErrorMsg(err.message || "Delete failed.");
+    } finally {
+      setDeletingFile(null);
+    }
+  };
+
+  const handleDeleteSession = async () => {
+    if (!result) return;
+    try {
+      await fetch(`/twelliumpay/billing-compare/session/${encodeURIComponent(result.token)}`, {
+        method: "DELETE",
+        headers: {
+          "X-CSRF-TOKEN": getCsrfToken(),
+          Accept: "application/json",
+        },
+      });
+    } catch {
+      // Ignore network error on cleanup
+    }
+    setResult(null);
+    setAiResult(null);
+    setOverrides({});
+    setDoc1File(null);
+    setDoc2File(null);
+    setErrorMsg(null);
+  };
+
+  const formatBytes = (bytes: number) => {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   };
 
   const filteredRows = useMemo(() => {
@@ -305,7 +473,7 @@ export default function BillingCompare() {
     <AppLayout breadcrumbs={breadcrumbs}>
       <Head title="Twellium Billing & ID Comparison" />
 
-      <div className="space-y-6 p-4 md:p-6">
+      <div className="space-y-6 p-4 pb-20 md:p-6 md:pb-20">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <div className="flex items-center gap-2">
@@ -326,7 +494,72 @@ export default function BillingCompare() {
             </p>
           </div>
 
-          {result && (
+          {generatedFiles.length > 0 && (
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+                Generated Excel Files ({generatedFiles.length})
+              </CardTitle>
+              <CardDescription>
+                Previously generated matched billing Excel files ready to download or delete.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="overflow-x-auto rounded-md border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>File Name</TableHead>
+                      <TableHead>Generated At</TableHead>
+                      <TableHead>Size</TableHead>
+                      <TableHead className="text-right">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {generatedFiles.map((f) => (
+                      <TableRow key={f.filename}>
+                        <TableCell className="font-mono text-xs font-medium">{f.filename}</TableCell>
+                        <TableCell className="text-xs text-muted-foreground">{f.created_at}</TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {formatBytes(f.size_bytes)}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="flex justify-end gap-2">
+                            <a
+                              href={`/twelliumpay/billing-compare/downloads/${encodeURIComponent(f.filename)}`}
+                            >
+                              <Button type="button" size="sm" variant="outline">
+                                <Download className="mr-1.5 h-3.5 w-3.5" />
+                                Download
+                              </Button>
+                            </a>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="destructive"
+                              disabled={deletingFile === f.filename}
+                              onClick={() => handleDeleteGeneratedFile(f.filename)}
+                            >
+                              {deletingFile === f.filename ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                              )}
+                              Delete
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {result && (
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
@@ -356,6 +589,15 @@ export default function BillingCompare() {
                 )}
                 Create &amp; Download New Excel
               </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="lg"
+                onClick={handleDeleteSession}
+              >
+                <Trash2 className="mr-2 h-4 w-4" />
+                Delete / Clear
+              </Button>
             </div>
           )}
         </div>
@@ -366,6 +608,108 @@ export default function BillingCompare() {
             <span>{errorMsg}</span>
           </div>
         )}
+
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <UserSearch className="h-4 w-4 text-blue-600" />
+              Search Employee by Name (System Database)
+            </CardTitle>
+            <CardDescription>
+              Look up any employee in <code>newemployeedata</code> by name (or Staff ID) to verify their system ID.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <div className="relative flex-1">
+                <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                <Input
+                  placeholder="Type employee name (min 2 characters)..."
+                  className="pl-8"
+                  value={empSearchQuery}
+                  onChange={(e) => setEmpSearchQuery(e.target.value)}
+                />
+              </div>
+              <Select value={empSearchCompany} onValueChange={setEmpSearchCompany}>
+                <SelectTrigger className="w-full shrink-0 sm:w-64">
+                  <SelectValue placeholder="Filter by client" />
+                </SelectTrigger>
+                <SelectContent className="max-h-72">
+                  <SelectItem value="all">All Clients</SelectItem>
+                  <SelectItem value="twellium_auto">Twellium (Auto)</SelectItem>
+                  {availableCompanies.map((c) => (
+                    <SelectItem key={c} value={c}>
+                      {c}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {empSearching && (
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Searching employee database...
+              </div>
+            )}
+
+            {!empSearching && empSearchQuery.trim().length >= 2 && empSearchResults.length === 0 && (
+              <p className="text-xs text-muted-foreground">
+                No employees found matching &ldquo;{empSearchQuery.trim()}&rdquo;.
+              </p>
+            )}
+
+            {empSearchResults.length > 0 && (
+              <div className="max-h-64 overflow-y-auto rounded-md border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>System Staff ID</TableHead>
+                      <TableHead>Employee Name</TableHead>
+                      <TableHead>Company</TableHead>
+                      <TableHead>Position / Shop</TableHead>
+                      <TableHead className="text-right">Copy</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {empSearchResults.map((emp) => (
+                      <TableRow key={emp.staffid}>
+                        <TableCell className="font-mono text-xs font-semibold text-emerald-700">
+                          {emp.staffid}
+                        </TableCell>
+                        <TableCell className="text-sm font-medium">{emp.employeename}</TableCell>
+                        <TableCell className="text-xs">{emp.company || "—"}</TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {[emp.position, emp.shop].filter(Boolean).join(" — ") || "—"}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => handleCopyStaffId(emp.staffid)}
+                          >
+                            {copiedId === emp.staffid ? (
+                              <>
+                                <Check className="mr-1 h-3.5 w-3.5 text-emerald-600" />
+                                Copied
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="mr-1 h-3.5 w-3.5" />
+                                Copy ID
+                              </>
+                            )}
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
 
         <form onSubmit={handleAnalyze}>
           <div className="grid gap-4 md:grid-cols-2">
@@ -400,50 +744,228 @@ export default function BillingCompare() {
 
             <Card>
               <CardHeader className="pb-3">
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
-                  Document 2 — Master Payroll / C2C Sheet (SBPTWLM ID Source)
-                </CardTitle>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <CardTitle className="flex items-center gap-2 text-base">
+                    {sourceMode === "excel" ? (
+                      <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+                    ) : (
+                      <Database className="h-4 w-4 text-emerald-600" />
+                    )}
+                    System ID Source —{" "}
+                    {sourceMode === "employee_db"
+                      ? "Employee Data"
+                      : sourceMode === "database"
+                        ? "Payroll Table"
+                        : "Excel File"}
+                  </CardTitle>
+                  <div className="flex rounded-md border p-0.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setSourceMode("employee_db")}
+                      className={`rounded px-2 py-1 font-medium transition ${
+                        sourceMode === "employee_db"
+                          ? "bg-emerald-600 text-white"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      Employee Data
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSourceMode("database")}
+                      className={`rounded px-2 py-1 font-medium transition ${
+                        sourceMode === "database"
+                          ? "bg-emerald-600 text-white"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      Payroll Table
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSourceMode("excel")}
+                      className={`rounded px-2 py-1 font-medium transition ${
+                        sourceMode === "excel"
+                          ? "bg-emerald-600 text-white"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      Excel
+                    </button>
+                  </div>
+                </div>
                 <CardDescription>
-                  Flat <code>Worksheet</code> Excel containing the correct{" "}
-                  <code>SBPTWLM...</code> Staff IDs and payroll/C2C columns.
+                  {sourceMode === "employee_db"
+                    ? "Compare Document 1 against Employee Portal records (newemployeedata) and replace IDs with the system Staff ID."
+                    : sourceMode === "database"
+                      ? "Compare Document 1 against a Twellium monthly payroll table (twellium<month><yy>)."
+                      : "Upload a second Excel file containing SBPTWLM... Staff IDs."}
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                <Label htmlFor="doc2" className="sr-only">
-                  Document 2
-                </Label>
-                <Input
-                  id="doc2"
-                  type="file"
-                  accept=".xlsx,.xls"
-                  onChange={(e) => setDoc2File(e.target.files?.[0] || null)}
-                />
-                {doc2File && (
-                  <p className="mt-2 text-xs text-muted-foreground">
-                    Selected: <span className="font-medium text-foreground">{doc2File.name}</span>
-                  </p>
+                {sourceMode === "employee_db" ? (
+                  <div className="space-y-2">
+                    <Label htmlFor="emp-company">Employee Company Filter</Label>
+                    <Select value={selectedCompany} onValueChange={setSelectedCompany}>
+                      <SelectTrigger id="emp-company" className="w-full">
+                        <SelectValue placeholder="Select client" />
+                      </SelectTrigger>
+                      <SelectContent className="max-h-72">
+                        <SelectItem value="twellium_auto">Twellium (Auto: Company or SBPTWLM ID)</SelectItem>
+                        <SelectItem value="all">All Clients in Employee Data</SelectItem>
+                        {availableCompanies.map((c) => (
+                          <SelectItem key={c} value={c}>
+                            {c}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="text-xs text-muted-foreground">
+                      Matches uploaded names against <code>newemployeedata</code> and replaces Doc 1 IDs with system <code>staffid</code>.
+                    </p>
+                  </div>
+                ) : sourceMode === "database" ? (
+                  <div className="space-y-2">
+                    <Label htmlFor="db-month">Twellium Payroll Month</Label>
+                    {availableMonths.length > 0 ? (
+                      <Select value={selectedMonth} onValueChange={setSelectedMonth}>
+                        <SelectTrigger id="db-month" className="w-full">
+                          <SelectValue placeholder="Select month" />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-72">
+                          {availableMonths.map((m) => (
+                            <SelectItem key={m.month} value={m.month}>
+                              {m.label} ({m.table})
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <Input
+                        id="db-month"
+                        type="month"
+                        value={selectedMonth}
+                        onChange={(e) => setSelectedMonth(e.target.value)}
+                      />
+                    )}
+                    <p className="text-xs text-muted-foreground">
+                      Pulls <code>SBPTWLM...</code> Staff IDs &amp; payroll figures from the selected month&apos;s Twellium database table.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <Label htmlFor="doc2" className="sr-only">
+                      Document 2
+                    </Label>
+                    <Input
+                      id="doc2"
+                      type="file"
+                      accept=".xlsx,.xls"
+                      onChange={(e) => setDoc2File(e.target.files?.[0] || null)}
+                    />
+                    {doc2File && (
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        Selected: <span className="font-medium text-foreground">{doc2File.name}</span>
+                      </p>
+                    )}
+                  </>
                 )}
               </CardContent>
             </Card>
           </div>
 
           <div className="mt-4 flex justify-end">
-            <Button type="submit" disabled={analyzing || !doc1File || !doc2File} size="lg">
+            <Button
+              type="submit"
+              disabled={
+                analyzing ||
+                !doc1File ||
+                (sourceMode === "database" && !selectedMonth) ||
+                (sourceMode === "excel" && !doc2File)
+              }
+              size="lg"
+            >
               {analyzing ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Comparing Documents...
+                  Comparing...
                 </>
               ) : (
                 <>
                   <ArrowRightLeft className="mr-2 h-4 w-4" />
-                  Compare Both Documents
+                  {sourceMode === "excel"
+                    ? "Compare Both Documents"
+                    : "Compare with System Data"}
                 </>
               )}
             </Button>
           </div>
         </form>
+
+        {generatedFiles.length > 0 && (
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+                Generated Excel Files ({generatedFiles.length})
+              </CardTitle>
+              <CardDescription>
+                Previously generated matched billing Excel files ready to download or delete.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="overflow-x-auto rounded-md border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>File Name</TableHead>
+                      <TableHead>Generated At</TableHead>
+                      <TableHead>Size</TableHead>
+                      <TableHead className="text-right">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {generatedFiles.map((f) => (
+                      <TableRow key={f.filename}>
+                        <TableCell className="font-mono text-xs font-medium">{f.filename}</TableCell>
+                        <TableCell className="text-xs text-muted-foreground">{f.created_at}</TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {formatBytes(f.size_bytes)}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="flex justify-end gap-2">
+                            <a
+                              href={`/twelliumpay/billing-compare/downloads/${encodeURIComponent(f.filename)}`}
+                            >
+                              <Button type="button" size="sm" variant="outline">
+                                <Download className="mr-1.5 h-3.5 w-3.5" />
+                                Download
+                              </Button>
+                            </a>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="destructive"
+                              disabled={deletingFile === f.filename}
+                              onClick={() => handleDeleteGeneratedFile(f.filename)}
+                            >
+                              {deletingFile === f.filename ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                              )}
+                              Delete
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
         {result && (
           <>
@@ -725,19 +1247,79 @@ export default function BillingCompare() {
                                 <TableCell className="font-mono text-xs">{row.doc1_id}</TableCell>
                                 <TableCell>
                                   {isFlagged || row.match_type === "fuzzy" ? (
-                                    <div className="flex flex-col gap-1">
-                                      <Input
-                                        list="doc2-staff-options"
-                                        placeholder="Assign SBPTWLM ID..."
-                                        className="h-8 w-44 font-mono text-xs"
-                                        value={overrideVal || row.doc2_id || ""}
-                                        onChange={(e) =>
-                                          setOverrides((prev) => ({
-                                            ...prev,
-                                            [row.row_number]: e.target.value,
-                                          }))
-                                        }
-                                      />
+                                    <div className="relative flex flex-col gap-1">
+                                      <div className="flex items-center gap-1">
+                                        <Input
+                                          placeholder="Assign ID or search name..."
+                                          className="h-8 w-44 font-mono text-xs"
+                                          value={overrideVal || row.doc2_id || ""}
+                                          onChange={(e) =>
+                                            setOverrides((prev) => ({
+                                              ...prev,
+                                              [row.row_number]: e.target.value,
+                                            }))
+                                          }
+                                        />
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="outline"
+                                          className="h-8 px-2 text-xs"
+                                          onClick={() => {
+                                            if (pickerRow === row.row_number) {
+                                              setPickerRow(null);
+                                            } else {
+                                              setPickerRow(row.row_number);
+                                              setPickerQuery(row.doc1_name.split(" ")[0] || "");
+                                            }
+                                          }}
+                                        >
+                                          <Search className="h-3.5 w-3.5" />
+                                        </Button>
+                                      </div>
+
+                                      {pickerRow === row.row_number && (
+                                        <div className="z-20 mt-1 w-72 rounded-md border bg-white p-2 shadow-lg">
+                                          <Input
+                                            placeholder="Filter by employee name..."
+                                            className="mb-2 h-7 text-xs"
+                                            value={pickerQuery}
+                                            onChange={(e) => setPickerQuery(e.target.value)}
+                                            autoFocus
+                                          />
+                                          <div className="max-h-40 overflow-y-auto space-y-1">
+                                            {result.doc2_options
+                                              .filter((opt) => {
+                                                const pq = pickerQuery.trim().toLowerCase();
+                                                if (!pq) return true;
+                                                return (
+                                                  opt.name.toLowerCase().includes(pq) ||
+                                                  opt.staff_id.toLowerCase().includes(pq)
+                                                );
+                                              })
+                                              .slice(0, 20)
+                                              .map((opt) => (
+                                                <button
+                                                  key={opt.staff_id}
+                                                  type="button"
+                                                  className="flex w-full items-center justify-between rounded px-2 py-1 text-left text-xs hover:bg-muted"
+                                                  onClick={() => {
+                                                    setOverrides((prev) => ({
+                                                      ...prev,
+                                                      [row.row_number]: opt.staff_id,
+                                                    }));
+                                                    setPickerRow(null);
+                                                  }}
+                                                >
+                                                  <span className="truncate font-medium">{opt.name}</span>
+                                                  <span className="ml-2 shrink-0 font-mono text-emerald-700">
+                                                    {opt.staff_id}
+                                                  </span>
+                                                </button>
+                                              ))}
+                                          </div>
+                                        </div>
+                                      )}
                                     </div>
                                   ) : (
                                     <span className="font-mono text-xs font-semibold text-emerald-700">

@@ -792,9 +792,14 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/twelliumpay/download-ot-template', [TwelliumPayController::class, 'downloadOtTemplate'])->name('twelliumpay.download-ot-template');
     Route::get('/twelliumpay/export', [TwelliumPayController::class, 'export'])->name('twelliumpay.export');
     Route::get('/twelliumpay/billing-compare', [TwelliumBillingCompareController::class, 'index'])->name('twelliumpay.billing-compare');
+    Route::get('/twelliumpay/billing-compare/search-employees', [TwelliumBillingCompareController::class, 'searchEmployees'])->name('twelliumpay.billing-compare.search-employees');
     Route::post('/twelliumpay/billing-compare/analyze', [TwelliumBillingCompareController::class, 'analyze'])->name('twelliumpay.billing-compare.analyze');
     Route::post('/twelliumpay/billing-compare/ai-assist', [TwelliumBillingCompareController::class, 'aiAssist'])->name('twelliumpay.billing-compare.ai-assist');
     Route::post('/twelliumpay/billing-compare/export', [TwelliumBillingCompareController::class, 'export'])->name('twelliumpay.billing-compare.export');
+    Route::get('/twelliumpay/billing-compare/downloads', [TwelliumBillingCompareController::class, 'listDownloads'])->name('twelliumpay.billing-compare.downloads');
+    Route::get('/twelliumpay/billing-compare/downloads/{filename}', [TwelliumBillingCompareController::class, 'downloadFile'])->name('twelliumpay.billing-compare.downloads.get');
+    Route::delete('/twelliumpay/billing-compare/downloads/{filename}', [TwelliumBillingCompareController::class, 'deleteFile'])->name('twelliumpay.billing-compare.downloads.delete');
+    Route::delete('/twelliumpay/billing-compare/session/{token}', [TwelliumBillingCompareController::class, 'deleteSession'])->name('twelliumpay.billing-compare.session.delete');
 
     // Twellium Accra Pay Routes
     Route::get('/twelliumaccrapay', [TwelliumaccraPayController::class, 'index'])->name('twelliumaccrapay.index');
