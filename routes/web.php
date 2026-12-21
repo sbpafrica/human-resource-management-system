@@ -37,6 +37,7 @@ use App\Http\Controllers\NyonkopaPayController;
 use App\Http\Controllers\JaykayPayController;
 use App\Http\Controllers\PzPayController;
 use App\Http\Controllers\TwelliumPayController;
+use App\Http\Controllers\TwelliumBillingCompareController;
 use App\Http\Controllers\TwelliumaccraPayController;
 use App\Http\Controllers\SheferPayController;
 use App\Http\Controllers\FonPayController;
@@ -790,6 +791,10 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/twelliumpay/download-template', [TwelliumPayController::class, 'downloadTemplate'])->name('twelliumpay.download-template');
     Route::get('/twelliumpay/download-ot-template', [TwelliumPayController::class, 'downloadOtTemplate'])->name('twelliumpay.download-ot-template');
     Route::get('/twelliumpay/export', [TwelliumPayController::class, 'export'])->name('twelliumpay.export');
+    Route::get('/twelliumpay/billing-compare', [TwelliumBillingCompareController::class, 'index'])->name('twelliumpay.billing-compare');
+    Route::post('/twelliumpay/billing-compare/analyze', [TwelliumBillingCompareController::class, 'analyze'])->name('twelliumpay.billing-compare.analyze');
+    Route::post('/twelliumpay/billing-compare/ai-assist', [TwelliumBillingCompareController::class, 'aiAssist'])->name('twelliumpay.billing-compare.ai-assist');
+    Route::post('/twelliumpay/billing-compare/export', [TwelliumBillingCompareController::class, 'export'])->name('twelliumpay.billing-compare.export');
 
     // Twellium Accra Pay Routes
     Route::get('/twelliumaccrapay', [TwelliumaccraPayController::class, 'index'])->name('twelliumaccrapay.index');

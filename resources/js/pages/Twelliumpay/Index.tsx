@@ -348,7 +348,12 @@ const handleExport = async () => {
  </span>
  )}
  </div>
- <div className="flex items-center gap-2">
+ <div className="flex flex-wrap items-center gap-2">
+ <Link href="/twelliumpay/billing-compare">
+ <Button size="sm" variant="outline" className="border-emerald-600 text-emerald-700 hover:bg-emerald-50">
+ Billing &amp; ID Compare
+ </Button>
+ </Link>
  <Label htmlFor="month" className="whitespace-nowrap font-medium">Select Month:</Label>
  <Input
  id="month"

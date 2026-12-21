@@ -139,6 +139,7 @@ export function AppSidebar() {
           { title: 'General Pin Code', href: '/employeepincode' },
           { title: 'Twillium Pin Code', href: '/twelliumpincode' },
           { title: 'Twillium Accra 2', href: '/twelliumaccra2' },
+          { title: 'Twellium Billing Compare', href: '/twelliumpay/billing-compare' },
           { title: 'Archive', href: '/employeearchived' },
         ],
       });
