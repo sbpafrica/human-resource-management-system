@@ -22,6 +22,7 @@ class Sheferpay extends Model
         'basic',
         'total_weekdays',
         'no_of_days_worked',
+        'public_holidays',
         'leavepay',
         'absent_days',
         'basic_earned',
@@ -42,6 +43,7 @@ class Sheferpay extends Model
         'food',
         'airtimebasic',
         'airtime',
+        'nightallobasic',
         'nightallo',
         'responsebasic',
         'responseallo',
@@ -73,6 +75,7 @@ class Sheferpay extends Model
         // Integers
         'total_weekdays'    => 'integer',
         'no_of_days_worked' => 'integer',
+        'public_holidays'   => 'double',
         'leavepay'          => 'integer',
         'absent_days'       => 'integer',
         'nightdays'         => 'integer',
@@ -96,6 +99,7 @@ class Sheferpay extends Model
         'food'                   => 'double',
         'airtimebasic'           => 'double',
         'airtime'                => 'double',
+        'nightallobasic'         => 'double',
         'nightallo'              => 'double',
         'responsebasic'          => 'double',
         'responseallo'           => 'double',
@@ -150,6 +154,7 @@ class Sheferpay extends Model
                     `basic` DECIMAL(10,2) NULL DEFAULT NULL,
                     `total_weekdays` INT NULL DEFAULT NULL,
                     `no_of_days_worked` DECIMAL(10,2) NULL DEFAULT NULL,
+                    `public_holidays` DECIMAL(10,2) NULL DEFAULT NULL,
                     `leavepay` DECIMAL(10,2) NULL DEFAULT NULL,
                     `absent_days` DECIMAL(10,2) NULL DEFAULT NULL,
                     `basic_earned` DECIMAL(10,2) NULL DEFAULT NULL,
@@ -170,6 +175,7 @@ class Sheferpay extends Model
                     `food` DECIMAL(10,2) NULL DEFAULT NULL,
                     `airtimebasic` DECIMAL(10,2) NULL DEFAULT NULL,
                     `airtime` DECIMAL(10,2) NULL DEFAULT NULL,
+                    `nightallobasic` DECIMAL(10,2) NULL DEFAULT NULL,
                     `nightallo` DECIMAL(10,2) NULL DEFAULT NULL,
                     `responsebasic` DECIMAL(10,2) NULL DEFAULT NULL,
                     `responseallo` DECIMAL(10,2) NULL DEFAULT NULL,
@@ -209,6 +215,38 @@ class Sheferpay extends Model
 
             // Add the two new columns to existing monthly tables
             $schema = DB::getSchemaBuilder();
+
+            if (!$schema->hasColumn($tableName, 'public_holidays')) {
+                try {
+                    DB::statement("ALTER TABLE `$tableName`
+                        ADD COLUMN `public_holidays` DECIMAL(10,2) NULL DEFAULT NULL AFTER `no_of_days_worked`
+                    ");
+                } catch (\Exception $e) {
+                    try {
+                        DB::statement("ALTER TABLE `$tableName`
+                            ADD COLUMN `public_holidays` DECIMAL(10,2) NULL DEFAULT NULL
+                        ");
+                    } catch (\Exception $e2) {
+                        // ignore
+                    }
+                }
+            }
+
+            if (!$schema->hasColumn($tableName, 'nightallobasic')) {
+                try {
+                    DB::statement("ALTER TABLE `$tableName`
+                        ADD COLUMN `nightallobasic` DECIMAL(10,2) NULL DEFAULT NULL AFTER `airtime`
+                    ");
+                } catch (\Exception $e) {
+                    try {
+                        DB::statement("ALTER TABLE `$tableName`
+                            ADD COLUMN `nightallobasic` DECIMAL(10,2) NULL DEFAULT NULL
+                        ");
+                    } catch (\Exception $e2) {
+                        // ignore
+                    }
+                }
+            }
 
             if (!$schema->hasColumn($tableName, 'total_cash_emolument')) {
                 try {

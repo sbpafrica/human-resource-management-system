@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\ContractSignature;
 use App\Models\MelcomContractRenewal;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -108,7 +109,7 @@ class ContractRenewalController extends Controller implements HasMiddleware
             'activate'     => '1',
         ];
         if (Schema::hasColumn('contractmelcomemprenew', 'client') && $request->filled('client')) {
-            $createData['client'] = trim((string) $request->input('client'));
+            $createData['client'] = ContractSignature::normalizeClientName($request->input('client'));
         }
 
         MelcomContractRenewal::create($createData);
@@ -175,8 +176,18 @@ class ContractRenewalController extends Controller implements HasMiddleware
 
         $firstname = ucfirst(strtolower(explode(' ', trim($renewal->employeename))[0]));
 
-        $clientName = trim((string) ($renewal->client ?? ''));
+        $clientName = ContractSignature::normalizeClientName($renewal->client ?? '');
         $isNonMelcom = $clientName !== '' && stripos($clientName, 'melcom') === false;
+
+        $isPreview = (bool) $request->input('no_signature');
+        $signatureFile = $renewal->signature;
+        $signedAt = ($renewal->signature && $renewal->activate === '1') ? ($renewal->updated_at ?? null) : null;
+        if (empty($signatureFile)) {
+            $portal = ContractSignature::portalSignature((string) $renewal->id, $renewal->created_at ?? $renewal->issuedate);
+            $signatureFile = $portal['signature'];
+            $signedAt = $portal['signed_at'];
+        }
+        $signatureSrc = $isPreview ? null : ContractSignature::dataUri($signatureFile, ['melcomcon', 'olamfoodcon/signatures']);
 
         $data = [
             'employeename' => $renewal->employeename,
@@ -191,8 +202,10 @@ class ContractRenewalController extends Controller implements HasMiddleware
             'location'     => $renewal->enddate ?? 'N/A',
             'adjusted'     => $renewal->expireddate ?? 'N/A',
             'basic'        => $renewal->employername ?? 'N/A',
-            'datecreated'  => $renewal->created_at ? Carbon::parse($renewal->created_at)->format('F d, Y') : ($renewal->issuedate ? Carbon::parse($renewal->issuedate)->format('F d, Y') : 'N/A'),
-            'signature'    => $request->input('no_signature') ? null : $renewal->signature,
+            'datecreated'  => $signedAt
+                ? Carbon::parse($signedAt)->format('F d, Y')
+                : ($renewal->created_at ? Carbon::parse($renewal->created_at)->format('F d, Y') : ($renewal->issuedate ? Carbon::parse($renewal->issuedate)->format('F d, Y') : 'N/A')),
+            'signature'    => $signatureSrc,
         ];
 
         $view = $isNonMelcom ? 'pdf.olamfood-contract-renewal' : 'pdf.contract_renewal';
@@ -318,53 +331,91 @@ class ContractRenewalController extends Controller implements HasMiddleware
             $sheet = $spreadsheet->getActiveSheet();
             $rows = $sheet->toArray(null, true, true, true);
 
-            $headers = array_shift($rows);
-            $headers = array_map('strtolower', array_map('trim', $headers));
+            $rawHeaders = array_shift($rows) ?? [];
+            $aliasMap = [
+                'id'           => ['id', 'staffid', 'staff id', 'staff_id', 'employee id', 'employee_id'],
+                'employeename' => ['employeename', 'employee name', 'employee_name', 'name', 'fullname', 'full name'],
+                'position1'    => ['position1', 'position', 'role', 'job title', 'job_title', 'designation'],
+                'startdate'    => ['startdate', 'start date', 'start_date'],
+                'enddate'      => ['enddate', 'end date', 'end_date'],
+                'issuedate'    => ['issuedate', 'issue date', 'issue_date'],
+                'expireddate'  => ['expireddate', 'expired date', 'expired_date', 'expiry date', 'expiry_date'],
+                'employername' => ['employername', 'employer name', 'basic', 'basic salary', 'salary'],
+                'hremail'      => ['hremail', 'hr email', 'hr_email'],
+                'email'        => ['email', 'employee email', 'employee_email'],
+            ];
+
+            $colToField = [];
+            foreach ($rawHeaders as $colKey => $rawHeader) {
+                $norm = strtolower(preg_replace('/\s+/', ' ', trim((string) $rawHeader)));
+                if ($norm === '') {
+                    continue;
+                }
+                foreach ($aliasMap as $field => $aliases) {
+                    if (in_array($norm, $aliases, true)) {
+                        $colToField[$colKey] = $field;
+                        break;
+                    }
+                }
+            }
 
             $created = 0;
+            $updated = 0;
             $skipped = 0;
 
             $hasClientCol = Schema::hasColumn('contractmelcomemprenew', 'client');
-            $clientName = trim((string) $request->input('client', ''));
+            $clientName = ContractSignature::normalizeClientName($request->input('client', ''));
 
             foreach ($rows as $row) {
-                $data = array_combine($headers, $row);
+                $hasContent = false;
+                foreach ($row as $cell) {
+                    if ($cell !== null && trim((string) $cell) !== '') {
+                        $hasContent = true;
+                        break;
+                    }
+                }
+                if (!$hasContent) {
+                    continue;
+                }
+
+                $data = [];
+                foreach ($colToField as $colKey => $field) {
+                    $data[$field] = isset($row[$colKey]) ? trim((string) $row[$colKey]) : null;
+                }
 
                 if (empty($data['id']) || empty($data['employeename'])) {
                     $skipped++;
                     continue;
                 }
 
-                $exists = MelcomContractRenewal::where('id', $data['id'])->exists();
-                if ($exists) {
-                    $skipped++;
-                    continue;
-                }
-
-                $createData = [
-                    'id'           => $data['id'],
+                $payload = [
                     'employeename' => $data['employeename'] ?? '',
                     'position1'    => $data['position1'] ?? '',
                     'startdate'    => $this->parseDate($data['startdate'] ?? null),
                     'enddate'      => $this->parseDate($data['enddate'] ?? null),
                     'issuedate'    => $this->parseDate($data['issuedate'] ?? null),
                     'expireddate'  => $this->parseDate($data['expireddate'] ?? null),
-                    'employername' => $data['employername'] ?? $data['basic'] ?? '',
+                    'employername' => $data['employername'] ?? '',
                     'hremail'      => $data['hremail'] ?? '',
-                    'email'        => $data['email'] ?? null,
+                    'email'        => !empty($data['email']) ? $data['email'] : null,
                     'activate'     => '1',
                 ];
                 if ($hasClientCol && $clientName !== '') {
-                    $createData['client'] = $clientName;
+                    $payload['client'] = $clientName;
                 }
 
-                MelcomContractRenewal::create($createData);
-
-                $created++;
+                $existing = MelcomContractRenewal::where('id', $data['id'])->first();
+                if ($existing) {
+                    $existing->update($payload);
+                    $updated++;
+                } else {
+                    MelcomContractRenewal::create(array_merge(['id' => $data['id']], $payload));
+                    $created++;
+                }
             }
 
             return redirect()->back()
-                ->with('success', "Bulk upload complete: {$created} created, {$skipped} skipped.");
+                ->with('success', "Bulk upload complete: {$created} created, {$updated} updated, {$skipped} skipped.");
 
         } catch (\Exception $e) {
             Log::error('Bulk upload failed: ' . $e->getMessage());

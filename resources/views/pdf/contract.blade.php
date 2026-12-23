@@ -101,7 +101,7 @@
         $headerPath = public_path('images/sbphead.png');
         $footerPath = public_path('images/footer.png');
         $employerSignaturePath = public_path('images/Annsign.png');
-        $employeeSignaturePath = $signature ? public_path('images/melcomcon/' . $signature) : null;
+        $employeeSignatureSrc = \App\Support\ContractSignature::dataUri($signature, ['melcomcon']);
     @endphp
 
     <div class="content">
@@ -252,10 +252,10 @@
                         @endif
                     </td>
                     <td>
-                        @if($signature && file_exists($employeeSignaturePath))
-                            <img src="file://{{ $employeeSignaturePath }}" width="200px">
+                        @if($employeeSignatureSrc)
+                            <img src="{{ $employeeSignatureSrc }}" width="200px">
                         @elseif($signature)
-                            <p class="image-placeholder">Employee signature ({{ $signature }}) not found</p>
+                            <p class="image-placeholder">Employee signature ({{ basename($signature) }}) not found</p>
                         @endif
                     </td>
                 </tr>

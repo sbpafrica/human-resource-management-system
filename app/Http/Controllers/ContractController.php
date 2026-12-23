@@ -1,5 +1,6 @@
 <?php
 namespace App\Http\Controllers;
+use App\Support\ContractSignature;
 use App\Models\Contract;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -494,13 +495,22 @@ class ContractController extends Controller
         $contract = Contract::findOrFail($id);
         $this->assertClientAccess($request->user(), $contract->client);
 
-        if ($contract->activate !== '1' && !$request->has('no_signature')) {
+        $isPreview = $request->has('no_signature');
+        $signatureFile = $contract->signature;
+        if (empty($signatureFile)) {
+            $portal = ContractSignature::portalSignature((string) $contract->id, $contract->created_at ?? $contract->issuedate);
+            $signatureFile = $portal['signature'];
+        }
+
+        if ($contract->activate !== '1' && !$isPreview && empty($signatureFile)) {
             return redirect()->route('contracts.index')->with('error', 'Contract not activated for download.');
         }
 
+        $signatureSrc = $isPreview ? null : ContractSignature::dataUri($signatureFile, ['melcomcon']);
+
         $data = [
             'employeename' => strtoupper($contract->employeename),
-            'client' => strtoupper($contract->client),
+            'client' => strtoupper(ContractSignature::normalizeClientName($contract->client)),
             'location' => strtoupper($contract->location),
             'position' => strtoupper($contract->position1),
             'startdate' => date('F d, Y', strtotime($contract->startdate)),
@@ -512,14 +522,14 @@ class ContractController extends Controller
             'email' => strtoupper($contract->email ?? 'N/A'),
             'ghanacard' => strtoupper($contract->ghanacard ?? 'N/A'),
             'digiaddress' => strtoupper($contract->digiaddress ?? 'N/A'),
-            'signature' => $request->has('no_signature') ? null : $contract->signature,
+            'signature' => $signatureSrc,
         ];
 
         $imagePaths = [
             'header' => public_path('images/sbphead.png'),
             'footer' => public_path('images/footer.png'),
             'employer_signature' => public_path('images/Annsign.png'),
-            'employee_signature' => $data['signature'] ? public_path('images/melcomcon/' . $data['signature']) : null,
+            'employee_signature' => $signatureSrc ? 'data-uri-embedded' : null,
         ];
 
         foreach ($imagePaths as $key => $path) {

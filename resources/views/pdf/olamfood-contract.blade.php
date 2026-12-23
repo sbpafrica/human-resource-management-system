@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Olam Food Fixed Term Contract</title>
+    <title>Olam Food Ingredients Fixed Term Contract</title>
     <style>
         @page {
            margin: 5mm 10mm 18mm 10mm; /* Bottom = footer height only */

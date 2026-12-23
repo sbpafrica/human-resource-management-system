@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\ContractSignature;
 use App\Models\OlamfoodContract;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -69,11 +70,12 @@ class OlamfoodContractController extends Controller
         ]);
 
         $validated['activate'] = '0';
+        $validated['client'] = ContractSignature::normalizeClientName($validated['client'] ?? '') ?: ContractSignature::OLAM_CLIENT_NAME;
 
         OlamfoodContract::create($validated);
 
         return redirect()->route('olamfood.contracts.index')
-            ->with('success', 'Olam Food contract created successfully.');
+            ->with('success', 'Olam Food Ingredients contract created successfully.');
     }
 
     public function update(Request $request, $id)
@@ -97,10 +99,12 @@ class OlamfoodContractController extends Controller
             'digiaddress'       => ['nullable', 'string', 'max:255'],
         ]);
 
+        $validated['client'] = ContractSignature::normalizeClientName($validated['client'] ?? '') ?: ContractSignature::OLAM_CLIENT_NAME;
+
         $contract->update($validated);
 
         return redirect()->route('olamfood.contracts.index')
-            ->with('success', 'Olam Food contract updated successfully.');
+            ->with('success', 'Olam Food Ingredients contract updated successfully.');
     }
 
     public function destroy($id)
@@ -120,14 +124,17 @@ class OlamfoodContractController extends Controller
     $headerPath = public_path('images/sbphead.png');
     $footerPath = public_path('images/footer.png');
     $employerSigPath = public_path('images/Annsign.png');
-    $employeeSigPath = $contract->signature
-        ? public_path('images/olamfoodcon/signatures/' . $contract->signature)
-        : null;
+
+    $signatureFile = $contract->signature;
+    if (empty($signatureFile)) {
+        $portal = ContractSignature::portalSignature((string) $contract->id, $contract->created_at ?? $contract->issuedate);
+        $signatureFile = $portal['signature'];
+    }
 
     $headerImg = $this->imageToBase64($headerPath, 'HEADER MISSING');
     $footerImg = $this->imageToBase64($footerPath, 'FOOTER MISSING');
     $employerSigImg = $this->imageToBase64($employerSigPath, 'EMPLOYER SIGN MISSING');
-    $employeeSigImg = $this->imageToBase64($employeeSigPath, 'EMPLOYEE SIGN MISSING');
+    $employeeSigImg = ContractSignature::dataUri($signatureFile, ['olamfoodcon/signatures', 'olamfoodcon']) ?: 'EMPLOYEE SIGN MISSING';
 
     // Return JSON with contract + base64 images
     return response()->json([
@@ -143,7 +150,16 @@ class OlamfoodContractController extends Controller
 {
     $contract = OlamfoodContract::findOrFail($id);
 
-    if ($contract->activate !== '1' && !$request->has('no_signature')) {
+    $isPreview = $request->has('no_signature');
+    $signatureFile = $contract->signature;
+    $signedAt = !empty($contract->signature) ? ($contract->updated_at ?? null) : null;
+    if (empty($signatureFile)) {
+        $portal = ContractSignature::portalSignature((string) $contract->id, $contract->created_at ?? $contract->issuedate);
+        $signatureFile = $portal['signature'];
+        $signedAt = $portal['signed_at'];
+    }
+
+    if ($contract->activate !== '1' && !$isPreview && empty($signatureFile)) {
         return redirect()->route('olamfood.contracts.index')
             ->with('error', 'Contract not activated for download.');
     }
@@ -152,26 +168,26 @@ class OlamfoodContractController extends Controller
     $headerPath = public_path('images/sbphead.png');
     $footerPath = public_path('images/footer.png');
     $employerSigPath = public_path('images/Annsign.png');
-    $employeeSigPath = $contract->signature
-        ? public_path('images/olamfoodcon/signatures/' . $contract->signature)
-        : null;
 
-    $headerImg = $this->imageToBase64($headerPath, 'HEADER MISSING');
-    $footerImg = $this->imageToBase64($footerPath, 'FOOTER MISSING');
-    $employerSigImg = $this->imageToBase64($employerSigPath, 'EMPLOYER SIGN MISSING');
-
-    // Old employee signature logic
-    $employeeSigImg = ($contract->signature && file_exists($employeeSigPath))
-        ? '<img src="' . $employeeSigPath . '" class="signature-img-employee">'
-        : '<div style="width:150px; height:50px; border:1px dashed #999; margin:0 auto;"></div>';
+    $headerImg = $this->imageToBase64($headerPath, '');
+    $footerImg = $this->imageToBase64($footerPath, '');
+    $employerSigImg = $this->imageToBase64($employerSigPath, '');
+    $employeeSigImg = $isPreview
+        ? null
+        : ContractSignature::dataUri($signatureFile, ['olamfoodcon/signatures', 'olamfoodcon']);
 
     $data = [
         'employeename'     => $contract->employeename,
+        'client'           => ContractSignature::normalizeClientName($contract->client ?? '') ?: ContractSignature::OLAM_CLIENT_NAME,
+        'location'         => $contract->location,
+        'position1'        => $contract->position1,
+        'duration'         => $contract->duration,
+        'basic'            => $contract->basic,
         'startdate'        => $contract->startdate,
         'enddate'          => $contract->enddate,
         'issuedate'        => $contract->issuedate,
-        'updated_at'       => $contract->updated_at,
-        'signature'        => $contract->signature,
+        'updated_at'       => $signedAt ?? $contract->updated_at,
+        'signature'        => $isPreview ? null : $signatureFile,
         'headerImg'        => $headerImg,
         'footerImg'        => $footerImg,
         'employerSigImg'   => $employerSigImg,
@@ -181,7 +197,7 @@ class OlamfoodContractController extends Controller
     $pdf = Pdf::loadView('pdf.olamfood-contract', $data)
         ->setPaper('a4', 'portrait');
 
-    if ($request->has('no_signature')) {
+    if ($isPreview) {
         // Preview: stream inline (no signature in most cases)
         return response($pdf->output(), 200, [
             'Content-Type'        => 'application/pdf',
@@ -231,7 +247,7 @@ private function imageToBase64($path, $fallback = '')
         $sheet->fromArray($headers, null, 'A1');
 
         $sample = [
-            'OLM001', 'Fatima Mensah', 'Olam Food', 'Tema', 'Logistics Officer',
+            'OLM001', 'Fatima Mensah', 'Olam Food Ingredients', 'Tema', 'Logistics Officer',
             '12', '2026-02-01', '2027-01-31', '2800.00',
             'Ann', '2026-01-20', 'hr@olamfood.com',
             'GHA-567890123-4', 'TG-456-7890'
@@ -277,7 +293,7 @@ private function imageToBase64($path, $fallback = '')
                 $data = [
                     'id'             => trim($row['A'] ?? ''),
                     'employeename'   => trim($row['B'] ?? ''),
-                    'client'         => trim($row['C'] ?? ''),
+                    'client'         => ContractSignature::normalizeClientName($row['C'] ?? '') ?: ContractSignature::OLAM_CLIENT_NAME,
                     'location'       => trim($row['D'] ?? ''),
                     'position1'      => trim($row['E'] ?? ''),
                     'duration'       => (int)($row['F'] ?? 0),

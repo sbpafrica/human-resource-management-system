@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\ContractSignature;
 use App\Models\Contract;
 use App\Models\MelcomContractRenewal;
 use Illuminate\Http\Request;
@@ -25,7 +26,7 @@ class GenericContractController extends Controller implements HasMiddleware
             ->first();
 
         if ($dbClient) {
-            return $dbClient->short_name ?: $dbClient->client_name;
+            return ContractSignature::normalizeClientName($dbClient->short_name ?: $dbClient->client_name);
         }
 
         $map = [
@@ -154,6 +155,8 @@ class GenericContractController extends Controller implements HasMiddleware
                         ->orWhere('client', '')
                         ->orWhere('client', 'like', '%Melcom%');
                 });
+            } elseif (ContractSignature::isOlam($client) || ContractSignature::isOlam($clientName)) {
+                $query->where('client', 'like', '%Olam%');
             } else {
                 $query->where(function ($q) use ($clientName, $client) {
                     $q->where('client', $clientName)

@@ -446,8 +446,12 @@ class PayrollColumn extends Model
         $aliasMap  = self::getAllHeaderAliasesMap($clientDb);
 
         // 1. Update any existing header in the template to its latest display label!
+        // Skip ambiguous generic headers ('rate', 'amount') used by repeated OT columns.
         foreach ($headers as $idx => $h) {
             $norm = self::normalizeHeader((string)$h);
+            if ($norm === '' || in_array($norm, ['rate', 'amount'], true)) {
+                continue;
+            }
             if (isset($aliasMap[$norm])) {
                 $dbCol = $aliasMap[$norm];
                 if (isset($labelsMap[$dbCol])) {
@@ -667,6 +671,13 @@ class PayrollColumn extends Model
                 'description'     => 'Primary Employee Identification (Immutable Core System Key - Locked).',
                 'locked'          => true,
             ],
+            'name1' => [
+                'display_label'   => 'Name',
+                'header_aliases'  => 'Name, Name1, Employee Name, Full Name, Staff Name',
+                'payslip_section' => 'info',
+                'data_type'       => 'varchar(255)',
+                'description'     => 'Full name of employee.',
+            ],
             'name' => [
                 'display_label'   => 'Employee Name',
                 'header_aliases'  => 'Name, Employee Name, Staff Name, Full Name, Emp Name, Names, Fullname',
@@ -781,7 +792,7 @@ class PayrollColumn extends Model
             ],
             'responseallo' => [
                 'display_label'   => 'Responsibility Allowance',
-                'header_aliases'  => 'Responsibility Allowance, Response Allowance, Response, Acting Allowance',
+                'header_aliases'  => 'Responsibility Allowance, Response Allowance, Response, Acting Allowance, Responsibility Allow.',
                 'payslip_section' => 'earnings',
                 'data_type'       => 'decimal(15,2)',
                 'description'     => 'Supervisory or acting responsibility allowance.',
@@ -802,10 +813,10 @@ class PayrollColumn extends Model
             ],
             'ssnit_5_5_percent' => [
                 'display_label'   => 'Employee SSNIT (5.5%)',
-                'header_aliases'  => 'Employee SSNIT (5.5%), Employee SSNIT, SSNIT 5.5%, SSNIT 5.5 Percent, Tier 1 Employee, Employee Pension, SSNIT',
+                'header_aliases'  => 'Employee SSNIT (5.5%), Employee SSNIT, SSNIT 5.5%, SSNIT 5.5 Percent, SSNIT 0.5%, Employee SSNIT (0.5%), Employee SSNIT 0.5%, Tier 1 Employee, Employee Pension, SSNIT',
                 'payslip_section' => 'deductions',
                 'data_type'       => 'decimal(15,2)',
-                'description'     => 'Statutory 5.5% employee pension deduction.',
+                'description'     => 'Statutory employee SSNIT pension deduction (5.5% or 0.5% Tier 1).',
             ],
             'petra' => [
                 'display_label'   => 'PETRA',
@@ -851,7 +862,7 @@ class PayrollColumn extends Model
             ],
             'salaryloan' => [
                 'display_label'   => 'Salary Loan',
-                'header_aliases'  => 'Salary Loan, Staff Loan, Loan, Loan Deduction, Advance, Salary Advance',
+                'header_aliases'  => 'Salary Loan, Staff Loan, Loan, Loan Deduction, Advance, Salary Advance, Salary Advance/Loan, Salary Advance / Loan',
                 'payslip_section' => 'deductions',
                 'data_type'       => 'decimal(15,2)',
                 'description'     => 'Loan repayment or salary advance deduction.',
@@ -865,21 +876,28 @@ class PayrollColumn extends Model
             ],
             'refunds' => [
                 'display_label'   => 'Refunds',
-                'header_aliases'  => 'Refunds, Refund, Reimbursement, Reimbursements, Arrears',
+                'header_aliases'  => 'Refunds, Refund, Reimbursement, Reimbursements, Arrears, Arrears / Refund, Arrears/Refund',
                 'payslip_section' => 'earnings',
                 'data_type'       => 'decimal(15,2)',
                 'description'     => 'Reimbursements, expense refunds, or salary arrears.',
             ],
+            'public_holidays' => [
+                'display_label'   => 'Public Holidays',
+                'header_aliases'  => 'Public Holidays, Public Holiday, Holiday Days, Holidays',
+                'payslip_section' => 'info',
+                'data_type'       => 'decimal(10,2)',
+                'description'     => 'Number of public holidays in the payroll cycle.',
+            ],
             'leavepay' => [
                 'display_label'   => 'Leave Pay',
-                'header_aliases'  => 'Leave Pay, Annual Leave Pay, Leave Allowance, Paid Leave',
+                'header_aliases'  => 'Leave Pay, Annual Leave Pay, Leave Allowance, Paid Leave, Leave Days Taken',
                 'payslip_section' => 'earnings',
                 'data_type'       => 'decimal(15,2)',
-                'description'     => 'Payment for accrued annual or earned leave.',
+                'description'     => 'Payment or days recorded for accrued annual or earned leave.',
             ],
             'no_of_days_worked' => [
                 'display_label'   => 'Days Worked',
-                'header_aliases'  => 'Days Worked, No of Days Worked, Number of Days Worked, Work Days, Days',
+                'header_aliases'  => 'Days Worked, No of Days Worked, Number of Days Worked, Work Days, Days, Total Weekdays Present',
                 'payslip_section' => 'info',
                 'data_type'       => 'decimal(10,2)',
                 'description'     => 'Number of days the employee worked in the month.',
@@ -1764,11 +1782,11 @@ class PayrollColumn extends Model
                 'description'     => 'Standard payroll column for Age.',
             ],
             'airtimebasic' => [
-                'display_label'   => 'Airtimebasic',
-                'header_aliases'  => 'airtimebasic, Airtimebasic',
+                'display_label'   => 'Airtime Basic',
+                'header_aliases'  => 'airtimebasic, Airtime Basic, Airtimebasic',
                 'payslip_section' => 'earnings',
                 'data_type'       => 'decimal(15,2)',
-                'description'     => 'Standard payroll column for Airtimebasic.',
+                'description'     => 'Base airtime allowance entitlement before proration.',
             ],
             'alcnum' => [
                 'display_label'   => 'Alcnum',
@@ -2191,11 +2209,11 @@ class PayrollColumn extends Model
                 'description'     => 'Standard payroll column for Fixed Sunday Overtime.',
             ],
             'fixedotbasic' => [
-                'display_label'   => 'Fixedotbasic',
-                'header_aliases'  => 'fixedotbasic, Fixedotbasic',
+                'display_label'   => 'Fixed OT Basic',
+                'header_aliases'  => 'fixedotbasic, Fixed OT Basic, Fixedotbasic',
                 'payslip_section' => 'earnings',
                 'data_type'       => 'decimal(15,2)',
-                'description'     => 'Standard payroll column for Fixedotbasic.',
+                'description'     => 'Base fixed overtime entitlement before proration.',
             ],
             'food_allowance' => [
                 'display_label'   => 'Food Allowance',
@@ -2212,11 +2230,11 @@ class PayrollColumn extends Model
                 'description'     => 'Standard payroll column for Foodallowance.',
             ],
             'foodbasic' => [
-                'display_label'   => 'Foodbasic',
-                'header_aliases'  => 'foodbasic, Foodbasic',
+                'display_label'   => 'Food Basic',
+                'header_aliases'  => 'foodbasic, Food Basic, Foodbasic',
                 'payslip_section' => 'earnings',
                 'data_type'       => 'decimal(15,2)',
-                'description'     => 'Standard payroll column for Foodbasic.',
+                'description'     => 'Base food allowance entitlement before proration.',
             ],
             'getfund_2_5' => [
                 'display_label'   => 'Getfund 2 5',
@@ -2429,11 +2447,11 @@ class PayrollColumn extends Model
                 'description'     => 'Standard payroll column for Medical Insurance.',
             ],
             'medicalbasic' => [
-                'display_label'   => 'Medicalbasic',
-                'header_aliases'  => 'medicalbasic, Medicalbasic',
+                'display_label'   => 'Medical Basic',
+                'header_aliases'  => 'medicalbasic, Medical Basic, Medicalbasic',
                 'payslip_section' => 'earnings',
                 'data_type'       => 'decimal(15,2)',
-                'description'     => 'Standard payroll column for Medicalbasic.',
+                'description'     => 'Base medical allowance entitlement before proration.',
             ],
             'medicalinsurance' => [
                 'display_label'   => 'Medicalinsurance',
@@ -2498,12 +2516,19 @@ class PayrollColumn extends Model
                 'data_type'       => 'decimal(15,2)',
                 'description'     => 'Standard payroll column for Nightallowance.',
             ],
+            'nightallobasic' => [
+                'display_label'   => 'Night Allow. Basic',
+                'header_aliases'  => 'nightallobasic, Night Allow. Basic, Night Allow Basic, Night Allowance Basic, Night Basic',
+                'payslip_section' => 'earnings',
+                'data_type'       => 'decimal(15,2)',
+                'description'     => 'Base night allowance entitlement before proration.',
+            ],
             'nightdays' => [
-                'display_label'   => 'Nightdays',
-                'header_aliases'  => 'nightdays, Nightdays',
+                'display_label'   => 'Night Days',
+                'header_aliases'  => 'nightdays, Nightdays, Night Days, Total Night Days Present, Night Days Present',
                 'payslip_section' => 'info',
                 'data_type'       => 'decimal(10,2)',
-                'description'     => 'Standard payroll column for Nightdays.',
+                'description'     => 'Total number of night shift days worked.',
             ],
             'no_of_absent_days' => [
                 'display_label'   => 'No Of Absent Days',
@@ -2835,11 +2860,11 @@ class PayrollColumn extends Model
                 'description'     => 'Standard payroll column for Report.',
             ],
             'responsebasic' => [
-                'display_label'   => 'Responsebasic',
-                'header_aliases'  => 'responsebasic, Responsebasic',
+                'display_label'   => 'Responsibility Allow. Basic',
+                'header_aliases'  => 'responsebasic, Responsebasic, Response Basic, Responsibility Allow. Basic, Responsibility Allowance Basic',
                 'payslip_section' => 'earnings',
                 'data_type'       => 'decimal(15,2)',
-                'description'     => 'Standard payroll column for Responsebasic.',
+                'description'     => 'Base responsibility allowance entitlement before proration.',
             ],
             'risk_allowance' => [
                 'display_label'   => 'Risk Allowance',
@@ -3080,11 +3105,11 @@ class PayrollColumn extends Model
                 'description'     => 'Standard payroll column for Start Date.',
             ],
             'startdate' => [
-                'display_label'   => 'Startdate',
-                'header_aliases'  => 'startdate, Startdate',
+                'display_label'   => 'Start Date',
+                'header_aliases'  => 'startdate, Startdate, Start Date, Start Date (mm/dd/yyy), Start Date (mm/dd/yyyy), Date Joined',
                 'payslip_section' => 'info',
                 'data_type'       => 'varchar(50)',
-                'description'     => 'Standard payroll column for Startdate.',
+                'description'     => 'Employee employment start date.',
             ],
             'sunday_holiday_overtime_amt' => [
                 'display_label'   => 'Sunday Holiday Overtime Amt',
@@ -3150,18 +3175,18 @@ class PayrollColumn extends Model
                 'description'     => 'Standard payroll column for Sunoffdays.',
             ],
             'sunot_hours' => [
-                'display_label'   => 'Sunot Hours',
-                'header_aliases'  => 'sunOT_hours, Sunot Hours, sunot_hours, sunot hours',
+                'display_label'   => 'Sunday OT Hours',
+                'header_aliases'  => 'sunOT_hours, Sunday OT Hours, Sun OT Hours, Sunot Hours, sunot_hours, sunot hours',
                 'payslip_section' => 'info',
                 'data_type'       => 'decimal(10,2)',
-                'description'     => 'Standard payroll column for Sunot Hours.',
+                'description'     => 'Sunday overtime hours worked.',
             ],
             'sunot_rate' => [
-                'display_label'   => 'Sunot Rate',
-                'header_aliases'  => 'sunOT_rate, Sunot Rate, sunot_rate, sunot rate',
+                'display_label'   => 'Sunday OT Rate',
+                'header_aliases'  => 'sunOT_rate, Sunday OT Rate, Sun OT Rate, Sunot Rate, sunot_rate, sunot rate',
                 'payslip_section' => 'info',
                 'data_type'       => 'decimal(10,2)',
-                'description'     => 'Standard payroll column for Sunot Rate.',
+                'description'     => 'Multiplier/rate applied to Sunday overtime hours.',
             ],
             'take_home_pay_ghc' => [
                 'display_label'   => 'Take Home Pay',
@@ -3332,11 +3357,11 @@ class PayrollColumn extends Model
                 'description'     => 'Standard payroll column for Traffic Allowance.',
             ],
             'transbasic' => [
-                'display_label'   => 'Transbasic',
-                'header_aliases'  => 'transbasic, Transbasic',
+                'display_label'   => 'Transport Basic',
+                'header_aliases'  => 'transbasic, Transbasic, Transport Basic',
                 'payslip_section' => 'earnings',
                 'data_type'       => 'decimal(15,2)',
-                'description'     => 'Standard payroll column for Transbasic.',
+                'description'     => 'Base transport allowance entitlement before proration.',
             ],
             'transport_allowance_ghc' => [
                 'display_label'   => 'Transport Allowance',
@@ -3423,18 +3448,18 @@ class PayrollColumn extends Model
                 'description'     => 'Standard payroll column for Weekdayhr.',
             ],
             'weekdayot_hours' => [
-                'display_label'   => 'Weekdayot Hours',
-                'header_aliases'  => 'weekdayOT_hours, Weekdayot Hours, weekdayot_hours, weekdayot hours',
+                'display_label'   => 'Weekdays OT Hours',
+                'header_aliases'  => 'weekdayOT_hours, Weekdays OT Hours, Weekday OT Hours, Weekdayot Hours, weekdayot_hours, weekdayot hours',
                 'payslip_section' => 'info',
                 'data_type'       => 'decimal(10,2)',
-                'description'     => 'Standard payroll column for Weekdayot Hours.',
+                'description'     => 'Weekday overtime hours worked.',
             ],
             'weekdayot_rate' => [
-                'display_label'   => 'Weekdayot Rate',
-                'header_aliases'  => 'weekdayOT_rate, Weekdayot Rate, weekdayot_rate, weekdayot rate',
+                'display_label'   => 'Weekday OT Rate',
+                'header_aliases'  => 'weekdayOT_rate, Weekday OT Rate, Weekdays OT Rate, Weekdayot Rate, weekdayot_rate, weekdayot rate',
                 'payslip_section' => 'info',
                 'data_type'       => 'decimal(10,2)',
-                'description'     => 'Standard payroll column for Weekdayot Rate.',
+                'description'     => 'Multiplier/rate applied to weekday overtime hours.',
             ],
             'weekdayotamt1' => [
                 'display_label'   => 'Weekdayotamt1',
@@ -3514,18 +3539,18 @@ class PayrollColumn extends Model
                 'description'     => 'Standard payroll column for Weekendot.',
             ],
             'weekendot_hours' => [
-                'display_label'   => 'Weekendot Hours',
-                'header_aliases'  => 'weekendOT_hours, Weekendot Hours, weekendot_hours, weekendot hours',
+                'display_label'   => 'Saturdays OT Hours',
+                'header_aliases'  => 'weekendOT_hours, Saturdays OT Hours, Saturday OT Hours, Weekend OT Hours, Weekendot Hours, weekendot_hours, weekendot hours',
                 'payslip_section' => 'info',
-                'data_type'       => 'varchar(50)',
-                'description'     => 'Standard payroll column for Weekendot Hours.',
+                'data_type'       => 'decimal(10,2)',
+                'description'     => 'Saturday/weekend overtime hours worked.',
             ],
             'weekendot_rate' => [
-                'display_label'   => 'Weekendot Rate',
-                'header_aliases'  => 'weekendOT_rate, Weekendot Rate, weekendot_rate, weekendot rate',
+                'display_label'   => 'Saturday OT Rate',
+                'header_aliases'  => 'weekendOT_rate, Saturday OT Rate, Saturdays OT Rate, Weekend OT Rate, Weekendot Rate, weekendot_rate, weekendot rate',
                 'payslip_section' => 'info',
-                'data_type'       => 'varchar(50)',
-                'description'     => 'Standard payroll column for Weekendot Rate.',
+                'data_type'       => 'decimal(10,2)',
+                'description'     => 'Multiplier/rate applied to Saturday/weekend overtime hours.',
             ],
             'weekendovertimehr' => [
                 'display_label'   => 'Weekendovertimehr',
@@ -3829,13 +3854,16 @@ class PayrollColumn extends Model
             ],
             'shefer' => [
                 'staff_id', 'name1', 'position', 'department', 'startdate', 'basic', 'total_weekdays',
-                'no_of_days_worked', 'leavepay', 'absent_days', 'basic_earned', 'nightdays', 'weekdayOT_hours',
-                'weekdayOT_rate', 'weekdayOT_amount', 'weekendOT_hours', 'weekendOT_rate', 'weekendOT_amount',
-                'sunOT_hours', 'sunOT_rate', 'sunOT_amount', 'fixedotbasic', 'fixedot', 'total_overtime',
-                'foodbasic', 'food', 'airtimebasic', 'airtime', 'nightallo', 'responsebasic', 'responseallo',
-                'transbasic', 'transport', 'medicalbasic', 'medical', 'total_allowance', 'gross',
-                'emp_ssnit_13_percent', 'ssnit_5_5_percent', 'taxable_income', 'paye', 'ot_tax', 'total_tax',
-                'absent_without_pay', 'salaryloan', 'total_deductions', 'refunds', 'net_pay'
+                'no_of_days_worked', 'public_holidays', 'leavepay', 'absent_days', 'basic_earned', 'nightdays',
+                'weekdayOT_hours', 'weekdayOT_rate', 'weekdayOT_amount',
+                'weekendOT_hours', 'weekendOT_rate', 'weekendOT_amount',
+                'sunOT_hours', 'sunOT_rate', 'sunOT_amount',
+                'fixedotbasic', 'fixedot', 'total_overtime',
+                'foodbasic', 'food', 'airtimebasic', 'airtime', 'nightallobasic', 'nightallo',
+                'responsebasic', 'responseallo', 'transbasic', 'transport', 'medicalbasic', 'medical',
+                'total_allowance', 'gross', 'total_cash_emolument', 'total_assessable_income',
+                'emp_ssnit_13_percent', 'ssnit_5_5_percent', 'petra', 'taxable_income', 'paye', 'ot_tax',
+                'total_tax', 'absent_without_pay', 'salaryloan', 'total_deductions', 'refunds', 'net_pay'
             ],
             'honda' => [
                 'STAFFID', 'NAME', 'DATEOFEMPLOYMENT', 'POSITION', 'BASICSALARY_GHC', 'LEGALWORKDAYS',

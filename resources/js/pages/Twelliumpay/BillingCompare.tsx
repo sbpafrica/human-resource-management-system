@@ -98,9 +98,11 @@ interface Doc2Option {
 interface AnalyzeResponse {
   token: string;
   doc1_meta: {
+    doc1_type?: "billing" | "overtime";
     sheet_name: string;
     title: string;
     total_rows: number;
+    secondary_sheets?: Array<{ name: string; rows: number }>;
   };
   doc2_meta: {
     sheet_name: string;
@@ -149,7 +151,7 @@ export default function BillingCompare({
   generatedFiles: initialGeneratedFiles = [],
 }: Props) {
   const [sourceMode, setSourceMode] = useState<"employee_db" | "database" | "excel">("employee_db");
-  const [selectedCompany, setSelectedCompany] = useState<string>("twellium_auto");
+  const [selectedCompany, setSelectedCompany] = useState<string>("twellium_kumasi");
   const [selectedMonth, setSelectedMonth] = useState<string>(
     availableMonths[0]?.month || new Date().toISOString().slice(0, 7)
   );
@@ -346,7 +348,11 @@ export default function BillingCompare({
       a.href = url;
       const disposition = res.headers.get("Content-Disposition");
       const match = disposition?.match(/filename="?([^"]+)"?/);
-      a.download = match?.[1] || "twellium_billing_matched.xlsx";
+      a.download =
+        match?.[1] ||
+        (result.doc1_meta.doc1_type === "overtime"
+          ? "twellium_overtime_matched.xlsx"
+          : "twellium_billing_matched.xlsx");
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -636,7 +642,8 @@ export default function BillingCompare({
                 </SelectTrigger>
                 <SelectContent className="max-h-72">
                   <SelectItem value="all">All Clients</SelectItem>
-                  <SelectItem value="twellium_auto">Twellium (Auto)</SelectItem>
+                  <SelectItem value="twellium_kumasi">Twellium Kumasi Only</SelectItem>
+                  <SelectItem value="twellium_auto">Twellium (All Branches)</SelectItem>
                   {availableCompanies.map((c) => (
                     <SelectItem key={c} value={c}>
                       {c}
@@ -717,11 +724,12 @@ export default function BillingCompare({
               <CardHeader className="pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
                   <FileSpreadsheet className="h-4 w-4 text-blue-600" />
-                  Document 1 — Client Billing Sheet (Data Source)
+                  Document 1 — Billing or Overtime Sheet (Data Source)
                 </CardTitle>
                 <CardDescription>
-                  e.g. <code>billing_SBP_COMPANY_...xlsx</code> with client IDs (<code>TWI/SBP/...</code>,{" "}
-                  <code>SBP/...</code>, <code>BEV/SBP/...</code>) and billing totals.
+                  Auto-detects both <strong>Billing Summary</strong> (<code>billing_SBP_COMPANY_...xlsx</code>) and{" "}
+                  <strong>Overtime Summary</strong> (<code>SBP TWELLIUM DEC26 OT.xlsx</code>) — including{" "}
+                  <code>Policy Component Audit</code>. No separate button needed.
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -811,7 +819,8 @@ export default function BillingCompare({
                         <SelectValue placeholder="Select client" />
                       </SelectTrigger>
                       <SelectContent className="max-h-72">
-                        <SelectItem value="twellium_auto">Twellium (Auto: Company or SBPTWLM ID)</SelectItem>
+                        <SelectItem value="twellium_kumasi">Twellium Kumasi Only (Excludes Accra)</SelectItem>
+                        <SelectItem value="twellium_auto">Twellium (All Branches: Auto)</SelectItem>
                         <SelectItem value="all">All Clients in Employee Data</SelectItem>
                         {availableCompanies.map((c) => (
                           <SelectItem key={c} value={c}>
@@ -821,7 +830,7 @@ export default function BillingCompare({
                       </SelectContent>
                     </Select>
                     <p className="text-xs text-muted-foreground">
-                      Matches uploaded names against <code>newemployeedata</code> and replaces Doc 1 IDs with system <code>staffid</code>.
+                      Defaults to <strong>Twellium Kumasi</strong> (excludes Accra) in <code>newemployeedata</code> and replaces Doc 1 IDs with system <code>staffid</code>.
                     </p>
                   </div>
                 ) : sourceMode === "database" ? (
@@ -1056,6 +1065,29 @@ export default function BillingCompare({
               </Card>
             )}
 
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge
+                variant="outline"
+                className={
+                  result.doc1_meta.doc1_type === "overtime"
+                    ? "border-blue-300 bg-blue-50 text-blue-800"
+                    : "border-emerald-300 bg-emerald-50 text-emerald-800"
+                }
+              >
+                Detected:{" "}
+                {result.doc1_meta.doc1_type === "overtime" ? "Overtime Summary" : "Billing Summary"}{" "}
+                ({result.doc1_meta.sheet_name})
+              </Badge>
+              {result.doc1_meta.secondary_sheets && result.doc1_meta.secondary_sheets.length > 0 && (
+                <Badge variant="outline" className="border-indigo-300 bg-indigo-50 text-indigo-800">
+                  Also updating:{" "}
+                  {result.doc1_meta.secondary_sheets
+                    .map((s) => `${s.name} (${s.rows.toLocaleString()} rows)`)
+                    .join(", ")}
+                </Badge>
+              )}
+            </div>
+
             {result.doc2_meta.shifted_covid_detected && (
               <div className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
                 <AlertTriangle className="h-4 w-4 shrink-0" />
@@ -1066,7 +1098,11 @@ export default function BillingCompare({
               </div>
             )}
 
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+            <div
+              className={`grid gap-3 sm:grid-cols-2 ${
+                result.doc1_meta.doc1_type === "overtime" ? "lg:grid-cols-5" : "lg:grid-cols-6"
+              }`}
+            >
               <Card>
                 <CardContent className="p-4">
                   <p className="text-xs text-muted-foreground">Doc 1 Staff</p>
@@ -1095,14 +1131,16 @@ export default function BillingCompare({
                   </p>
                 </CardContent>
               </Card>
-              <Card className="border-amber-200 bg-amber-50/40">
-                <CardContent className="p-4">
-                  <p className="text-xs text-amber-800">Figure Differences</p>
-                  <p className="text-2xl font-bold text-amber-800">
-                    {result.summary.with_figure_diffs}
-                  </p>
-                </CardContent>
-              </Card>
+              {result.doc1_meta.doc1_type !== "overtime" && (
+                <Card className="border-amber-200 bg-amber-50/40">
+                  <CardContent className="p-4">
+                    <p className="text-xs text-amber-800">Figure Differences</p>
+                    <p className="text-2xl font-bold text-amber-800">
+                      {result.summary.with_figure_diffs}
+                    </p>
+                  </CardContent>
+                </Card>
+              )}
               <Card>
                 <CardContent className="p-4">
                   <p className="text-xs text-muted-foreground">Only in Doc 2</p>
@@ -1121,7 +1159,9 @@ export default function BillingCompare({
                         ["matched", `Matched (${result.summary.matched})`],
                         ["unmatched", `Flagged / Unmatched (${result.summary.unmatched_doc1})`],
                         ["fuzzy", `Fuzzy (${result.summary.fuzzy})`],
-                        ["diffs", `Figure Diffs (${result.summary.with_figure_diffs})`],
+                        ...(result.doc1_meta.doc1_type === "overtime"
+                          ? []
+                          : ([["diffs", `Figure Diffs (${result.summary.with_figure_diffs})`]] as [FilterTab, string][])),
                         ["doc2_only", `Only in Doc 2 (${result.summary.unmatched_doc2})`],
                       ] as [FilterTab, string][]
                     ).map(([tabKey, label]) => (

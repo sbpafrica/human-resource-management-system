@@ -29,7 +29,13 @@ class EmployeePortalController extends Controller
     private function isBfaCompany(?string $company): bool
     {
         $normalized = strtolower(preg_replace('/[^a-z0-9]/i', '', (string) $company));
-        return str_contains($normalized, 'transsionbfa') || str_contains($normalized, 'transburkina') || $normalized === 'tbfa';
+        return str_contains($normalized, 'transsionbfa')
+            || str_contains($normalized, 'transburkina')
+            || str_contains($normalized, 'transsion')
+            || str_contains($normalized, 'burkina')
+            || $normalized === 'tbfa'
+            || $normalized === 'bfa'
+            || in_array($normalized, ['tecno', 'infinix', 'itel', 'carlcare'], true);
     }
 
     private function assertEmployeeClientAccess($user, ?string $company): void
@@ -932,6 +938,15 @@ public function bulkArchive(Request $request)
             $validRecords = [];
             $bankRecords = [];
             $nationalIdRecords = [];
+            $autoBfaCounter = 1;
+
+            $cleanCell = function ($val): ?string {
+                $str = trim((string) ($val ?? ''));
+                if ($str === '' || strtoupper($str) === '#N/A' || strtoupper($str) === 'N/A') {
+                    return null;
+                }
+                return $str;
+            };
 
             foreach ($rows as $index => $row) {
                 $rowNum = $index + 2;
@@ -948,23 +963,46 @@ public function bulkArchive(Request $request)
                     continue;
                 }
 
-                $staffid = trim((string)($row[0] ?? ''));
-                $employeename = trim((string)($row[1] ?? ''));
-                $company = trim((string)($row[2] ?? ''));
-                $shop = !empty(trim((string)($row[3] ?? ''))) ? trim((string)$row[3]) : null;
-                $position = !empty(trim((string)($row[4] ?? ''))) ? trim((string)$row[4]) : null;
-                $qualification = !empty(trim((string)($row[5] ?? ''))) ? trim((string)$row[5]) : null;
+                $staffid = $cleanCell($row[0] ?? null) ?? '';
+                $employeename = $cleanCell($row[1] ?? null) ?? '';
+                $rawCompany = $cleanCell($row[2] ?? null) ?? '';
+                $company = $rawCompany;
+                $shop = $cleanCell($row[3] ?? null);
+                $position = $cleanCell($row[4] ?? null);
+                $qualification = $cleanCell($row[5] ?? null);
                 $startdate = $this->normalizeDate($row[6] ?? null);
                 $dateofbirth = $this->normalizeDate($row[7] ?? null);
-                $ghcard = !empty(trim((string)($row[8] ?? ''))) ? trim((string)$row[8]) : null;
-                $phone1 = !empty(trim((string)($row[9] ?? ''))) ? trim((string)$row[9]) : null;
-                $phone2 = !empty(trim((string)($row[10] ?? ''))) ? trim((string)$row[10]) : null;
-                $gender = !empty(trim((string)($row[11] ?? ''))) ? trim((string)$row[11]) : null;
-                $nationality = !empty(trim((string)($row[12] ?? ''))) ? trim((string)$row[12]) : null;
-                $email = !empty(trim((string)($row[13] ?? ''))) ? trim((string)$row[13]) : null;
-                $nextofkin = !empty(trim((string)($row[14] ?? ''))) ? trim((string)$row[14]) : null;
-                $relation = !empty(trim((string)($row[15] ?? ''))) ? trim((string)$row[15]) : null;
-                $contact = !empty(trim((string)($row[16] ?? ''))) ? trim((string)$row[16]) : null;
+                $ghcard = $cleanCell($row[8] ?? null);
+                $phone1 = $cleanCell($row[9] ?? null);
+                $phone2 = $cleanCell($row[10] ?? null);
+                $gender = $cleanCell($row[11] ?? null);
+                $nationality = $cleanCell($row[12] ?? null);
+                $email = $cleanCell($row[13] ?? null);
+                $nextofkin = $cleanCell($row[14] ?? null);
+                $relation = $cleanCell($row[15] ?? null);
+                $contact = $cleanCell($row[16] ?? null);
+
+                // Split dual phone numbers like "+226 64202623 / +226 52489892" and cap to VARCHAR(20)
+                if ($phone1 !== null && str_contains($phone1, '/')) {
+                    $parts = array_values(array_filter(array_map('trim', explode('/', $phone1))));
+                    $phone1 = $parts[0] ?? $phone1;
+                    if ($phone2 === null && isset($parts[1])) {
+                        $phone2 = $parts[1];
+                    }
+                }
+                if ($phone1 !== null && mb_strlen($phone1) > 20) {
+                    $phone1 = mb_substr($phone1, 0, 20);
+                }
+                if ($phone2 !== null && mb_strlen($phone2) > 20) {
+                    $phone2 = mb_substr($phone2, 0, 20);
+                }
+                if ($contact !== null && str_contains($contact, '/')) {
+                    $parts = array_values(array_filter(array_map('trim', explode('/', $contact))));
+                    $contact = $parts[0] ?? $contact;
+                }
+                if ($contact !== null && mb_strlen($contact) > 20) {
+                    $contact = mb_substr($contact, 0, 20);
+                }
 
                 $dependants = null;
                 $bankName = null;
@@ -990,10 +1028,17 @@ public function bulkArchive(Request $request)
                     $gpsaddress = !empty(trim((string)($row[19] ?? ''))) ? trim((string)$row[19]) : null;
                 }
 
-                // 1. Staff ID Required & Duplication Checks (ONLY Staff ID is flagged for duplication)
+                // 1. Staff ID Required & Duplication Checks (auto-generate for blank BFA rows)
                 if (empty($staffid)) {
-                    $errors[] = "Row {$rowNum}: Staff ID is required.";
-                    continue;
+                    if ($isBfaTemplate && !empty($employeename)) {
+                        do {
+                            $candidate = 'BFA-' . str_pad((string) $autoBfaCounter++, 4, '0', STR_PAD_LEFT);
+                        } while (isset($existingStaffIds[$candidate]) || isset($seenStaffIdsInFile[$candidate]));
+                        $staffid = $candidate;
+                    } else {
+                        $errors[] = "Row {$rowNum}: Staff ID is required.";
+                        continue;
+                    }
                 }
 
                 if (isset($existingStaffIds[$staffid])) {
@@ -1013,17 +1058,21 @@ public function bulkArchive(Request $request)
                     continue;
                 }
 
-                if (empty($company)) {
+                $bfaOnlyUser = $this->isBfaOnlyUser($user);
+
+                // In Transsion BFA context (or for BFA-only users), scope/normalize company to 'Transsion BFA'
+                // while preserving the original Business Unit / Dept (e.g. TECNO BU, Syinix) in shop if shop is empty.
+                if ($bfaOnlyUser || $isBfaContext) {
+                    if ($shop === null && $rawCompany !== '') {
+                        $shop = $rawCompany;
+                    }
+                    $company = 'Transsion BFA';
+                } elseif (empty($company)) {
                     $errors[] = "Row {$rowNum}: Company is required.";
                     continue;
                 }
 
                 // 3. Client permission check
-                $bfaOnlyUser = $this->isBfaOnlyUser($user);
-                if ($bfaOnlyUser && !$this->isBfaCompany($company)) {
-                    $errors[] = "Row {$rowNum}: Transsion BFA users can only onboard BFA employees.";
-                    continue;
-                }
                 $isAllowedBfa = $this->isBfaCompany($company) && $user->can('view transsion bfa');
                 if (!$bfaOnlyUser && !$user->is_super_admin && $hasClientsAssigned && !$isAllowedBfa && !in_array($company, $allowedClientNames)) {
                     $errors[] = "Row {$rowNum}: You do not have permission to upload employees for client '{$company}'.";

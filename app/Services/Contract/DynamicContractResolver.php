@@ -12,6 +12,7 @@ use App\Models\TranssionContractRenewal;
 use App\Models\XiaomiContract;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
+use App\Support\ContractSignature;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -118,32 +119,51 @@ class DynamicContractResolver
             if ($record) {
                 $isSigned = ($record->activate === '1' && !empty($record->signature));
                 $firstname = ucfirst(strtolower(explode(' ', trim($record->employeename ?? 'Staff'))[0]));
+                $clientName = ContractSignature::normalizeClientName($record->client ?? 'Melcom') ?: 'Melcom';
+                $isNonMelcom = stripos($clientName, 'melcom') === false;
+
+                $signatureFile = $record->signature;
+                $signedAt = $isSigned ? ($record->updated_at ?? null) : null;
+                if (empty($signatureFile)) {
+                    $portal = ContractSignature::portalSignature($staffId, $record->created_at ?? $record->issuedate ?? null);
+                    $signatureFile = $portal['signature'];
+                    if ($signatureFile) {
+                        $signedAt = $portal['signed_at'];
+                        $isSigned = true;
+                    }
+                }
+                $signatureSrc = ContractSignature::dataUri($signatureFile, ['melcomcon', 'olamfoodcon/signatures']);
 
                 $viewData = [
                     'employeename' => $record->employeename ?? 'Staff',
                     'firstname'    => $firstname,
                     'position'     => $record->position1 ?? 'Staff',
+                    'clientName'   => $clientName,
+                    'hremail'      => $record->hremail ?? 'hr.sbpafrica@gmail.com',
                     'startdate'    => !empty($record->startdate) ? Carbon::parse($record->startdate)->format('F d, Y') : 'N/A',
                     'enddate'      => !empty($record->enddate) ? Carbon::parse($record->enddate)->format('F d, Y') : 'N/A',
                     'issuedate'    => !empty($record->issuedate) ? Carbon::parse($record->issuedate)->format('F d, Y') : date('F d, Y'),
                     'expireddate'  => !empty($record->expireddate) ? Carbon::parse($record->expireddate)->format('F d, Y') : 'N/A',
-                    'location'     => $record->location ?? 'Accra',
-                    'adjusted'     => $record->adjusted ?? 'N/A',
-                    'basic'        => $record->basic ?? 'N/A',
-                    'signature'    => $record->signature,
+                    'location'     => $record->location ?? ($record->enddate ?? 'Accra'),
+                    'adjusted'     => $record->adjusted ?? ($record->expireddate ?? 'N/A'),
+                    'basic'        => $record->basic ?? ($record->employername ?? 'N/A'),
+                    'datecreated'  => $signedAt
+                        ? Carbon::parse($signedAt)->format('F d, Y')
+                        : (!empty($record->created_at) ? Carbon::parse($record->created_at)->format('F d, Y') : (!empty($record->issuedate) ? Carbon::parse($record->issuedate)->format('F d, Y') : 'N/A')),
+                    'signature'    => $signatureSrc,
                 ];
 
                 return [
                     'found'          => true,
                     'staff_id'       => $staffId,
                     'employee_name'  => $record->employeename ?? 'Staff',
-                    'client'         => $record->client ?? 'Melcom',
+                    'client'         => $clientName,
                     'contract_type'  => 'renewal',
                     'table'          => 'contractmelcomemprenew',
-                    'template'       => 'pdf.contract_renewal',
+                    'template'       => $isNonMelcom ? 'pdf.olamfood-contract-renewal' : 'pdf.contract_renewal',
                     'is_signed'      => $isSigned,
-                    'signature'      => $record->signature,
-                    'signature_date' => $record->updated_at ?? null,
+                    'signature'      => $signatureFile,
+                    'signature_date' => $signedAt,
                     'raw_record'     => (array)$record,
                     'view_data'      => $viewData,
                 ];
@@ -218,18 +238,19 @@ class DynamicContractResolver
         $headerPath = public_path('images/sbphead.png');
         $footerPath = public_path('images/footer.png');
         $employerSigPath = public_path('images/Annsign.png');
-        $employeeSigPath = $this->resolveSignaturePath($record->signature, 'olamfoodcon');
 
         $headerImg = $this->imageToBase64($headerPath);
         $footerImg = $this->imageToBase64($footerPath);
         $employerSigImg = $this->imageToBase64($employerSigPath);
-
-        $employeeSigImg = ($record->signature && file_exists($employeeSigPath))
-            ? '<img src="' . $this->imageToBase64($employeeSigPath) . '" class="signature-img-employee" style="max-height: 50px;">'
-            : '<div style="width:150px; height:50px; border:1px dashed #999; margin:0 auto;"></div>';
+        $employeeSigImg = ContractSignature::dataUri($record->signature, ['olamfoodcon/signatures', 'olamfoodcon']);
 
         $viewData = [
             'employeename'   => $record->employeename ?? 'Staff',
+            'client'         => ContractSignature::normalizeClientName($record->client ?? '') ?: ContractSignature::OLAM_CLIENT_NAME,
+            'location'       => $record->location ?? null,
+            'position1'      => $record->position1 ?? null,
+            'duration'       => $record->duration ?? null,
+            'basic'          => $record->basic ?? null,
             'startdate'      => $record->startdate ?? 'N/A',
             'enddate'        => $record->enddate ?? 'N/A',
             'issuedate'      => $record->issuedate ?? date('Y-m-d'),

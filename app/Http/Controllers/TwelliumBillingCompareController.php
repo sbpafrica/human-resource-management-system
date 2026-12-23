@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
@@ -49,7 +50,12 @@ class TwelliumBillingCompareController extends Controller
                     ->orWhere('staffid', 'LIKE', "%{$q}%");
             });
 
-        if ($company === 'twellium_auto') {
+        if ($company === 'twellium_kumasi') {
+            $query->where(function ($sub) {
+                $sub->where('company', 'LIKE', '%twellium%')
+                    ->orWhere('staffid', 'LIKE', 'SBPTWLM%');
+            })->whereRaw("LOWER(COALESCE(company, '')) NOT LIKE '%accra%'");
+        } elseif ($company === 'twellium_auto') {
             $query->where(function ($sub) {
                 $sub->where('company', 'LIKE', '%twellium%')
                     ->orWhere('staffid', 'LIKE', 'SBPTWLM%');
@@ -97,7 +103,7 @@ class TwelliumBillingCompareController extends Controller
             $doc1Parsed = $this->parseDoc1($doc1Path);
 
             if ($sourceMode === 'employee_db') {
-                $doc2Parsed = $this->loadFromEmployeeDatabase($request->input('company', 'twellium_auto'));
+                $doc2Parsed = $this->loadFromEmployeeDatabase($request->input('company', 'twellium_kumasi'));
                 $doc2Filename = $doc2Parsed['sheet_name'];
             } elseif ($sourceMode === 'database') {
                 $doc2Parsed = $this->loadFromDatabase($request->input('month'));
@@ -119,16 +125,25 @@ class TwelliumBillingCompareController extends Controller
             ], 422);
         }
 
+        $isOvertime = ($doc1Parsed['doc1_type'] ?? 'billing') === 'overtime';
+
         $comparison = $this->compareDocuments(
             $doc1Parsed['rows'],
             $doc2Parsed['rows'],
-            (bool) ($doc2Parsed['has_financials'] ?? true)
+            !$isOvertime && (bool) ($doc2Parsed['has_financials'] ?? true)
         );
 
         $meta = [
             'doc1_path' => $doc1Path,
+            'doc1_type' => $doc1Parsed['doc1_type'] ?? 'billing',
+            'doc1_sheet_name' => $doc1Parsed['sheet_name'] ?? null,
             'doc1_header_row' => $doc1Parsed['header_row'],
+            'doc1_header_rows' => $doc1Parsed['header_rows'] ?? [$doc1Parsed['header_row']],
             'doc1_id_col' => $doc1Parsed['id_col'],
+            'doc1_name_col' => $doc1Parsed['name_col'] ?? 'C',
+            'status_col' => $doc1Parsed['status_col'] ?? 'V',
+            'orig_id_col' => $doc1Parsed['orig_id_col'] ?? 'W',
+            'secondary_sheets' => $doc1Parsed['secondary_sheets'] ?? [],
             'doc1_filename' => $request->file('doc1')->getClientOriginalName(),
             'doc2_filename' => $doc2Filename,
             'matches' => $comparison['matches_map'],
@@ -309,18 +324,37 @@ PROMPT;
 
         $reader = IOFactory::createReaderForFile($doc1Path);
         $spreadsheet = $reader->load($doc1Path);
-        $sheet = $spreadsheet->getActiveSheet();
+
+        $doc1Type = $meta['doc1_type'] ?? 'billing';
+        $primarySheetName = $meta['doc1_sheet_name'] ?? null;
+        $sheet = ($primarySheetName && $spreadsheet->sheetNameExists($primarySheetName))
+            ? $spreadsheet->getSheetByName($primarySheetName)
+            : $spreadsheet->getActiveSheet();
 
         $headerRow = (int) ($meta['doc1_header_row'] ?? 6);
+        $headerRows = $meta['doc1_header_rows'] ?? [$headerRow];
         $idCol = $meta['doc1_id_col'] ?? 'B';
+        $nameCol = $meta['doc1_name_col'] ?? 'C';
 
-        // Append audit columns V (MATCH_STATUS) and W (ORIGINAL_DOC1_ID)
-        $statusCol = 'V';
-        $origIdCol = 'W';
+        $statusCol = $meta['status_col'] ?? 'V';
+        $origIdCol = $meta['orig_id_col'] ?? 'W';
 
-        $sheet->setCellValue($statusCol . $headerRow, 'MATCH_STATUS');
-        $sheet->setCellValue($origIdCol . $headerRow, 'ORIGINAL_DOC1_ID');
-        $sheet->getStyle($statusCol . $headerRow . ':' . $origIdCol . $headerRow)->getFont()->setBold(true);
+        foreach ($headerRows as $hRow) {
+            $hRowInt = (int) $hRow;
+            $sheet->setCellValue($statusCol . $hRowInt, 'MATCH_STATUS');
+            $sheet->setCellValue($origIdCol . $hRowInt, 'ORIGINAL_DOC1_ID');
+            $headerRange = $statusCol . $hRowInt . ':' . $origIdCol . $hRowInt;
+            $sheet->getStyle($headerRange)->getFont()->setBold(true);
+            if ($doc1Type === 'overtime') {
+                $sheet->getStyle($headerRange)->applyFromArray([
+                    'fill' => [
+                        'fillType' => Fill::FILL_SOLID,
+                        'startColor' => ['argb' => 'FF1F5F8B'],
+                    ],
+                ]);
+                $sheet->getStyle($headerRange)->getFont()->getColor()->setARGB('FFFFFFFF');
+            }
+        }
         $sheet->getColumnDimension($statusCol)->setWidth(24);
         $sheet->getColumnDimension($origIdCol)->setWidth(22);
 
@@ -329,14 +363,26 @@ PROMPT;
             array_map('strval', $meta['unmatched_doc1_rows'] ?? [])
         ));
 
+        $oldIdToNewId = [];
+        $nameToNewId = [];
+
         foreach ($allEmployeeRows as $rowStr) {
             $rowNum = (int) $rowStr;
             $origId = trim((string) $sheet->getCell($idCol . $rowNum)->getValue());
+            $empName = trim((string) $sheet->getCell($nameCol . $rowNum)->getValue());
             $sheet->setCellValue($origIdCol . $rowNum, $origId);
 
             if (isset($matchesMap[$rowStr]) && $matchesMap[$rowStr] !== '') {
-                $sheet->setCellValue($idCol . $rowNum, $matchesMap[$rowStr]);
+                $newId = $matchesMap[$rowStr];
+                $sheet->setCellValue($idCol . $rowNum, $newId);
                 $sheet->setCellValue($statusCol . $rowNum, 'MATCHED');
+
+                if ($origId !== '') {
+                    $oldIdToNewId[strtoupper($origId)] = $newId;
+                }
+                if ($empName !== '') {
+                    $nameToNewId[$this->normalizeName($empName)] = $newId;
+                }
             } else {
                 // Flag unmatched rows visually and in status column
                 $sheet->setCellValue($statusCol . $rowNum, 'UNMATCHED - FLAG');
@@ -351,12 +397,70 @@ PROMPT;
             }
         }
 
+        // Update any secondary sheets (e.g. "Policy Component Audit" in Overtime workbooks)
+        foreach ($meta['secondary_sheets'] ?? [] as $sec) {
+            $secName = $sec['sheet_name'] ?? '';
+            if ($secName === '' || !$spreadsheet->sheetNameExists($secName)) {
+                continue;
+            }
+            $secSheet = $spreadsheet->getSheetByName($secName);
+            $secHeaderRow = (int) ($sec['header_row'] ?? 1);
+            $secIdCol = $sec['id_col'] ?? 'B';
+            $secNameCol = $sec['name_col'] ?? 'C';
+            $secStatusCol = $sec['status_col'] ?? 'Q';
+            $secOrigIdCol = $sec['orig_id_col'] ?? 'R';
+
+            $secHeaderRange = $secStatusCol . $secHeaderRow . ':' . $secOrigIdCol . $secHeaderRow;
+            $secSheet->setCellValue($secStatusCol . $secHeaderRow, 'MATCH_STATUS');
+            $secSheet->setCellValue($secOrigIdCol . $secHeaderRow, 'ORIGINAL_DOC1_ID');
+            $secSheet->getStyle($secHeaderRange)->getFont()->setBold(true);
+            $secSheet->getStyle($secHeaderRange)->applyFromArray([
+                'fill' => [
+                    'fillType' => Fill::FILL_SOLID,
+                    'startColor' => ['argb' => 'FF1F5F8B'],
+                ],
+            ]);
+            $secSheet->getStyle($secHeaderRange)->getFont()->getColor()->setARGB('FFFFFFFF');
+            $secSheet->getColumnDimension($secStatusCol)->setWidth(24);
+            $secSheet->getColumnDimension($secOrigIdCol)->setWidth(22);
+
+            $highestRow = $secSheet->getHighestDataRow();
+            for ($r = $secHeaderRow + 1; $r <= $highestRow; $r++) {
+                $origId = trim((string) $secSheet->getCell($secIdCol . $r)->getValue());
+                $empName = trim((string) $secSheet->getCell($secNameCol . $r)->getValue());
+                if ($origId === '' && $empName === '') {
+                    continue;
+                }
+
+                $secSheet->setCellValue($secOrigIdCol . $r, $origId);
+                $matchedId = ($origId !== '' && isset($oldIdToNewId[strtoupper($origId)]))
+                    ? $oldIdToNewId[strtoupper($origId)]
+                    : ($empName !== '' ? ($nameToNewId[$this->normalizeName($empName)] ?? null) : null);
+
+                if ($matchedId !== null && $matchedId !== '') {
+                    $secSheet->setCellValue($secIdCol . $r, $matchedId);
+                    $secSheet->setCellValue($secStatusCol . $r, 'MATCHED');
+                } else {
+                    $secSheet->setCellValue($secStatusCol . $r, 'UNMATCHED - FLAG');
+                    $secSheet->getStyle('A' . $r . ':' . $secOrigIdCol . $r)->applyFromArray([
+                        'fill' => [
+                            'fillType' => Fill::FILL_SOLID,
+                            'startColor' => ['argb' => 'FFFEE2E2'],
+                        ],
+                    ]);
+                    $secSheet->getStyle($secStatusCol . $r)->getFont()->getColor()->setARGB('FFB91C1C');
+                    $secSheet->getStyle($secStatusCol . $r)->getFont()->setBold(true);
+                }
+            }
+        }
+
         $exportDir = storage_path('app/private/' . self::EXPORTS_DIR);
         if (!is_dir($exportDir)) {
             mkdir($exportDir, 0755, true);
         }
 
-        $filename = 'twellium_billing_matched_' . now()->format('Ymd_His') . '.xlsx';
+        $prefix = $doc1Type === 'overtime' ? 'twellium_overtime_matched_' : 'twellium_billing_matched_';
+        $filename = $prefix . now()->format('Ymd_His') . '.xlsx';
         $exportPath = $exportDir . '/' . $filename;
         $writer = new Xlsx($spreadsheet);
         $writer->save($exportPath);
@@ -591,12 +695,18 @@ PROMPT;
             ->where('employeename', '!=', '');
 
         $filter = trim((string) $companyFilter);
-        if ($filter === '' || $filter === 'twellium_auto') {
+        if ($filter === '' || $filter === 'twellium_kumasi') {
+            $query->where(function ($q) {
+                $q->where('company', 'LIKE', '%twellium%')
+                  ->orWhere('staffid', 'LIKE', 'SBPTWLM%');
+            })->whereRaw("LOWER(COALESCE(company, '')) NOT LIKE '%accra%'");
+            $label = 'Twellium Kumasi (newemployeedata)';
+        } elseif ($filter === 'twellium_auto') {
             $query->where(function ($q) {
                 $q->where('company', 'LIKE', '%twellium%')
                   ->orWhere('staffid', 'LIKE', 'SBPTWLM%');
             });
-            $label = 'Twellium (newemployeedata)';
+            $label = 'Twellium — All Branches (newemployeedata)';
         } elseif ($filter === 'all') {
             $label = 'All Companies (newemployeedata)';
         } else {
@@ -660,27 +770,56 @@ PROMPT;
         $reader = IOFactory::createReaderForFile($path);
         $reader->setReadDataOnly(true);
         $spreadsheet = $reader->load($path);
-        $sheet = $spreadsheet->getActiveSheet();
-        $rows = $sheet->toArray(null, true, false, true);
 
-        $headerRowIdx = null;
-        $colMap = [];
-        foreach ($rows as $rIdx => $row) {
-            $normalized = array_map(fn ($v) => strtoupper(trim((string) $v)), $row);
-            if (in_array('ID', $normalized, true) && in_array('NAME', $normalized, true)) {
-                $headerRowIdx = (int) $rIdx;
-                foreach ($normalized as $col => $label) {
-                    if ($label !== '') {
-                        $colMap[$label] = $col;
-                    }
-                }
-                break;
+        // Prefer active sheet first, then scan remaining sheets for Billing (ID + NAME) or Overtime (ID + STAFF)
+        $sheetsToCheck = [$spreadsheet->getActiveSheet()];
+        foreach ($spreadsheet->getAllSheets() as $s) {
+            if ($s->getTitle() !== $sheetsToCheck[0]->getTitle()) {
+                $sheetsToCheck[] = $s;
             }
         }
 
-        if ($headerRowIdx === null) {
-            throw new \RuntimeException('Could not find ID and NAME headers in Document 1.');
+        $detectedSheet = null;
+        $detectedRows = null;
+        $detectedType = null;
+        $headerRowIdx = null;
+        $colMap = [];
+
+        foreach ($sheetsToCheck as $candidate) {
+            $rows = $candidate->toArray(null, true, false, true);
+            foreach ($rows as $rIdx => $row) {
+                $normalized = array_map(fn ($v) => strtoupper(trim((string) $v)), $row);
+                $hasId = in_array('ID', $normalized, true);
+                $hasName = in_array('NAME', $normalized, true);
+                $hasStaff = in_array('STAFF', $normalized, true);
+
+                if ($hasId && ($hasName || $hasStaff)) {
+                    $detectedSheet = $candidate;
+                    $detectedRows = $rows;
+                    $detectedType = $hasStaff && !$hasName ? 'overtime' : 'billing';
+                    $headerRowIdx = (int) $rIdx;
+                    foreach ($normalized as $col => $label) {
+                        if ($label !== '') {
+                            $colMap[$label] = $col;
+                        }
+                    }
+                    break 2;
+                }
+            }
         }
+
+        if ($detectedSheet === null || $headerRowIdx === null) {
+            throw new \RuntimeException(
+                'Could not find ID + NAME (Billing Summary) or ID + STAFF (Overtime Summary) headers in Document 1.'
+            );
+        }
+
+        if ($detectedType === 'overtime') {
+            return $this->parseOvertimeDoc1($spreadsheet, $detectedSheet, $detectedRows, $headerRowIdx, $colMap);
+        }
+
+        $sheet = $detectedSheet;
+        $rows = $detectedRows;
 
         $titleLines = [];
         for ($i = 1; $i < $headerRowIdx; $i++) {
@@ -788,12 +927,218 @@ PROMPT;
         }
 
         return [
+            'doc1_type' => 'billing',
+            'sheet_name' => $sheet->getTitle(),
             'header_row' => $headerRowIdx,
+            'header_rows' => [$headerRowIdx],
             'id_col' => $idCol,
+            'name_col' => $nameCol,
+            'status_col' => 'V',
+            'orig_id_col' => 'W',
+            'secondary_sheets' => [],
             'meta' => [
+                'doc1_type' => 'billing',
                 'sheet_name' => $sheet->getTitle(),
                 'title' => implode(' — ', $titleLines),
                 'total_rows' => count($parsedRows),
+                'secondary_sheets' => [],
+            ],
+            'rows' => $parsedRows,
+        ];
+    }
+
+    private function parseOvertimeDoc1($spreadsheet, $sheet, array $rows, int $firstHeaderRow, array $colMap): array
+    {
+        $titleLines = [];
+        for ($i = 1; $i < $firstHeaderRow; $i++) {
+            if (!isset($rows[$i])) {
+                continue;
+            }
+            $nonEmpty = array_values(array_filter(array_map(fn ($v) => trim((string) $v), $rows[$i])));
+            if (empty($nonEmpty)) {
+                continue;
+            }
+            $joined = implode(' ', $nonEmpty);
+            if (stripos($joined, 'DESIGNATION:') === 0) {
+                break;
+            }
+            $titleLines[] = $joined;
+        }
+
+        $idCol = $colMap['ID'] ?? 'B';
+        $nameCol = $colMap['STAFF'] ?? 'C';
+        $basicCol = $colMap['BAS. SAL.'] ?? ($colMap['BASIC'] ?? 'D');
+        $totalCol = $colMap['TOTAL AMNT.'] ?? ($colMap['TOTAL'] ?? 'N');
+        $hrsCol = $colMap['TOTAL HRS'] ?? ($colMap['HRS'] ?? 'O');
+
+        $maxColIdx = 0;
+        foreach ($colMap as $colLetter) {
+            $maxColIdx = max($maxColIdx, Coordinate::columnIndexFromString($colLetter));
+        }
+        if ($maxColIdx < 15) {
+            $maxColIdx = 15; // Column O default
+        }
+        $statusCol = Coordinate::stringFromColumnIndex($maxColIdx + 1); // P
+        $origIdCol = Coordinate::stringFromColumnIndex($maxColIdx + 2); // Q
+
+        $parsedRows = [];
+        $headerRows = [];
+        $currentRole = '';
+
+        foreach ($rows as $rIdx => $row) {
+            $rNum = (int) $rIdx;
+            $aVal = trim((string) ($row['A'] ?? ''));
+            $idVal = trim((string) ($row[$idCol] ?? ''));
+            $nameVal = trim((string) ($row[$nameCol] ?? ''));
+
+            // Collect repeated header rows across designation blocks
+            if (strtoupper($idVal) === 'ID' && strtoupper($nameVal) === 'STAFF') {
+                $headerRows[] = $rNum;
+                continue;
+            }
+
+            if ($rNum < $firstHeaderRow) {
+                if (stripos($aVal, 'DESIGNATION:') === 0 && stripos($aVal, 'DESIGNATION TOTAL') === false) {
+                    $rolePart = explode('|', substr($aVal, strlen('DESIGNATION:')))[0] ?? '';
+                    $currentRole = trim($rolePart);
+                }
+                continue;
+            }
+
+            if (stripos($aVal, 'DESIGNATION:') === 0 && stripos($aVal, 'DESIGNATION TOTAL') === false) {
+                $rolePart = explode('|', substr($aVal, strlen('DESIGNATION:')))[0] ?? '';
+                $currentRole = trim($rolePart);
+                continue;
+            }
+
+            $joinedText = strtoupper(trim($aVal . ' ' . $idVal . ' ' . $nameVal));
+            if (
+                str_contains($joinedText, 'DESIGNATION TOTAL') ||
+                str_contains($joinedText, 'GRAND TOTAL') ||
+                str_contains($joinedText, 'REPORT GENERATED') ||
+                str_contains($joinedText, 'OVERTIME SUMMARY REPORT')
+            ) {
+                continue;
+            }
+
+            if ($idVal === '' || $nameVal === '') {
+                continue;
+            }
+
+            $parsedRows[] = [
+                'row_number' => $rNum,
+                'seq' => $aVal,
+                'doc1_id' => $idVal,
+                'name' => $nameVal,
+                'department' => 'Overtime Summary',
+                'role' => $currentRole,
+                'days' => 0.0,
+                'hrs' => trim((string) ($row[$hrsCol] ?? '')),
+                'basic' => $this->toFloat($row[$basicCol] ?? 0),
+                'earned' => 0.0,
+                'allow' => 0.0,
+                'ded' => 0.0,
+                'ssnit' => 0.0,
+                'med' => 0.0,
+                'eoy' => 0.0,
+                'wmc' => 0.0,
+                'risk_allow' => 0.0,
+                'food_allow' => 0.0,
+                'cost' => 0.0,
+                'mgnt_fee' => 0.0,
+                'vat' => 0.0,
+                'gtf_nhil' => 0.0,
+                'wht' => 0.0,
+                'total' => $this->toFloat($row[$totalCol] ?? 0),
+            ];
+        }
+
+        if (empty($headerRows)) {
+            $headerRows = [$firstHeaderRow];
+        }
+
+        // Detect secondary employee sheets such as "Policy Component Audit"
+        $secondarySheets = [];
+        $secondarySummary = [];
+        $primaryTitle = $sheet->getTitle();
+        foreach ($spreadsheet->getAllSheets() as $otherSheet) {
+            if ($otherSheet->getTitle() === $primaryTitle) {
+                continue;
+            }
+            $otherRows = $otherSheet->toArray(null, true, false, true);
+            $secHeaderRow = null;
+            $secColMap = [];
+            foreach ($otherRows as $rIdx => $row) {
+                if ((int) $rIdx > 10) {
+                    break;
+                }
+                $norm = array_map(fn ($v) => strtoupper(trim((string) $v)), $row);
+                $hasIdCol = in_array('EMPLOYEE ID', $norm, true) || in_array('ID', $norm, true);
+                $hasNameCol = in_array('EMPLOYEE', $norm, true) || in_array('STAFF', $norm, true) || in_array('NAME', $norm, true);
+                if ($hasIdCol && $hasNameCol) {
+                    $secHeaderRow = (int) $rIdx;
+                    foreach ($norm as $col => $label) {
+                        if ($label !== '') {
+                            $secColMap[$label] = $col;
+                        }
+                    }
+                    break;
+                }
+            }
+            if ($secHeaderRow === null) {
+                continue;
+            }
+
+            $secIdCol = $secColMap['EMPLOYEE ID'] ?? ($secColMap['ID'] ?? 'B');
+            $secNameCol = $secColMap['EMPLOYEE'] ?? ($secColMap['STAFF'] ?? ($secColMap['NAME'] ?? 'C'));
+            $secMaxColIdx = 0;
+            foreach ($secColMap as $colLetter) {
+                $secMaxColIdx = max($secMaxColIdx, Coordinate::columnIndexFromString($colLetter));
+            }
+            $secStatusCol = Coordinate::stringFromColumnIndex($secMaxColIdx + 1);
+            $secOrigIdCol = Coordinate::stringFromColumnIndex($secMaxColIdx + 2);
+
+            $dataCount = 0;
+            foreach ($otherRows as $rIdx => $row) {
+                if ((int) $rIdx <= $secHeaderRow) {
+                    continue;
+                }
+                if (trim((string) ($row[$secIdCol] ?? '')) !== '' || trim((string) ($row[$secNameCol] ?? '')) !== '') {
+                    $dataCount++;
+                }
+            }
+
+            $secondarySheets[] = [
+                'sheet_name' => $otherSheet->getTitle(),
+                'header_row' => $secHeaderRow,
+                'id_col' => $secIdCol,
+                'name_col' => $secNameCol,
+                'status_col' => $secStatusCol,
+                'orig_id_col' => $secOrigIdCol,
+                'rows' => $dataCount,
+            ];
+            $secondarySummary[] = [
+                'name' => $otherSheet->getTitle(),
+                'rows' => $dataCount,
+            ];
+        }
+
+        return [
+            'doc1_type' => 'overtime',
+            'sheet_name' => $primaryTitle,
+            'header_row' => $headerRows[0],
+            'header_rows' => $headerRows,
+            'id_col' => $idCol,
+            'name_col' => $nameCol,
+            'status_col' => $statusCol,
+            'orig_id_col' => $origIdCol,
+            'secondary_sheets' => $secondarySheets,
+            'meta' => [
+                'doc1_type' => 'overtime',
+                'sheet_name' => $primaryTitle,
+                'title' => implode(' — ', $titleLines),
+                'total_rows' => count($parsedRows),
+                'secondary_sheets' => $secondarySummary,
             ],
             'rows' => $parsedRows,
         ];

@@ -212,9 +212,10 @@ class SheferPayController extends Controller
     }
 
     // ─────────────────────────────────────────────────────────────────────
-    //  UPLOAD — supports 3 formats:
-    //    • 58-col SHEFER official file
-    //    • 51-col new template (with 2 new cols)
+    //  UPLOAD — supports 4 formats with dynamic Standard Columns mapping:
+    //    • 53-col NEW SHEFER official file (A→BA, default)
+    //    • 58-col previous SHEFER official file (A→BF)
+    //    • 51-col previous template (with 2 new cols)
     //    • 49-col legacy template
     // ─────────────────────────────────────────────────────────────────────
     public function upload(Request $request)
@@ -231,7 +232,7 @@ class SheferPayController extends Controller
             $date = Carbon::createFromFormat('Y-m', $selectedMonth);
             $tableName = 'shefer' . strtolower($date->format('F')) . $date->format('y');
 
-            // Creates table + auto-ALTERs existing tables to add the 2 new columns
+            // Creates table + auto-ALTERs existing tables to add new columns
             Sheferpay::createTableIfNotExists($tableName);
 
             $file   = $request->file('file');
@@ -258,6 +259,19 @@ class SheferPayController extends Controller
             );
 
             $hasClockInId = in_array('clock in id', $normalizedHeaders, true);
+            $hasPublicHolidays = in_array('public holidays', $normalizedHeaders, true)
+                || in_array('public holiday', $normalizedHeaders, true);
+            $hasNightAllowBasic = in_array('night allow. basic', $normalizedHeaders, true)
+                || in_array('night allow basic', $normalizedHeaders, true)
+                || in_array('night allowance basic', $normalizedHeaders, true);
+            $hasNew53Headers = $hasPublicHolidays
+                || $hasNightAllowBasic
+                || in_array('total weekdays present', $normalizedHeaders, true)
+                || in_array('weekdays ot hours', $normalizedHeaders, true)
+                || in_array('saturdays ot hours', $normalizedHeaders, true)
+                || in_array('arrears / refund', $normalizedHeaders, true)
+                || in_array('ssnit 0.5%', $normalizedHeaders, true);
+
             $hasTotalAssessable = \App\Models\PayrollColumn::findHeaderIndex('total_assessable_income', $headerRow, 'shefer') !== null
                 || in_array('total assessable income', $normalizedHeaders, true)
                 || in_array('assessable income', $normalizedHeaders, true);
@@ -277,15 +291,19 @@ class SheferPayController extends Controller
 
             // Primary = header content; fallback = column count
             if ($hasClockInId || ($columnCount >= 56 && in_array('full name', $normalizedHeaders))) {
-                $mapper = 'mapShefer58ColumnRow';      // SHEFER official file
+                $format = '58col';                     // previous 58-col SHEFER official file
+            } elseif ($hasNew53Headers || $columnCount >= 52) {
+                $format = '53col';                     // NEW 53-col SHEFER official file (A→BA)
             } elseif ($hasTotalCashEmolument || $hasTotalAssessable || $columnCount >= 51) {
-                $mapper = 'mapTemplate51ColumnRow';    // Template format (supports custom columns)
+                $format = '51col';                     // previous 51-col template
             } elseif ($columnCount >= 45) {
-                $mapper = 'mapLegacy49ColumnRow';      // Legacy 49-col template (old format preserved)
+                $format = '49col';                     // legacy 49-col template
             } else {
                 return redirect()->route('sheferpay.index', ['month' => $selectedMonth])
                     ->with('error', "Unrecognized file format: {$columnCount} columns detected. Expected at least 49 columns.");
             }
+
+            $headerIndexMap = $this->buildSheferHeaderMap($headerRow, $format);
 
             $existingStaffIds = DB::table($tableName)->pluck('staff_id')->toArray();
             $errors = [];
@@ -297,7 +315,7 @@ class SheferPayController extends Controller
                     continue;   // skip fully-empty rows
                 }
 
-                $record = $this->{$mapper}($row);
+                $record = $this->mapSheferRowByHeaderMap($row, $headerIndexMap);
 
                 // Dynamically merge any registered custom columns from the uploaded header row
                 $customVals = \App\Models\PayrollColumn::extractCustomColumnValues($row, $headerRow, 'shefer');
@@ -374,6 +392,430 @@ class SheferPayController extends Controller
             return redirect()->route('sheferpay.index', ['month' => $selectedMonth])
                 ->with('error', 'Failed to process the uploaded file: ' . $e->getMessage());
         }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────
+    //  DYNAMIC HEADER MAPPER — resolves from Admin -> Payroll Columns ->
+    //  Standard Columns (plus positional defaults for 53/58/51/49-col files)
+    //  and handles duplicate RATE / AMOUNT headers across the 3 OT groups.
+    // ─────────────────────────────────────────────────────────────────────
+    private function buildSheferHeaderMap(array $headerRow, string $format = '53col'): array
+    {
+        $defaults53 = [
+            'staff_id'                => 0,   // A: STAFF ID
+            'name1'                   => 1,   // B: NAME
+            'position'                => 2,   // C: POSITION
+            'department'              => 3,   // D: DEPARTMENT
+            'startdate'               => 4,   // E: START DATE (mm/dd/yyy)
+            'basic'                   => 5,   // F: BASIC
+            'total_weekdays'          => 6,   // G: LEGAL WEEKDAYS
+            'no_of_days_worked'       => 7,   // H: TOTAL WEEKDAYS PRESENT
+            'public_holidays'         => 8,   // I: PUBLIC HOLIDAYS
+            'leavepay'                => 9,   // J: LEAVE DAYS TAKEN
+            'absent_days'             => 10,  // K: ABSENT DAYS
+            'basic_earned'            => 11,  // L: BASIC EARNED
+            'nightdays'               => 12,  // M: TOTAL NIGHT DAYS PRESENT
+            'weekdayOT_hours'         => 13,  // N: WEEKDAYS OT HOURS
+            'weekdayOT_rate'          => 14,  // O: RATE
+            'weekdayOT_amount'        => 15,  // P: AMOUNT
+            'weekendOT_hours'         => 16,  // Q: SATURDAYS OT HOURS
+            'weekendOT_rate'          => 17,  // R: RATE
+            'weekendOT_amount'        => 18,  // S: AMOUNT
+            'sunOT_hours'             => 19,  // T: SUNDAY OT HOURS
+            'sunOT_rate'              => 20,  // U: RATE
+            'sunOT_amount'            => 21,  // V: AMOUNT
+            'fixedotbasic'            => 22,  // W: FIXED OT BASIC
+            'fixedot'                 => 23,  // X: FIXED OT
+            'total_overtime'          => 24,  // Y: TOTAL OVERTIME
+            'foodbasic'               => 25,  // Z: FOOD BASIC
+            'food'                    => 26,  // AA: FOOD
+            'airtimebasic'            => 27,  // AB: AIRTIME BASIC
+            'airtime'                 => 28,  // AC: AIRTIME
+            'nightallobasic'          => 29,  // AD: NIGHT ALLOW. BASIC
+            'nightallo'               => 30,  // AE: NIGHT ALLOWANCE
+            'responsebasic'           => 31,  // AF: RESPONSIBILITY ALLOW. BASIC
+            'responseallo'            => 32,  // AG: RESPONSIBILITY ALLOWANCE
+            'transbasic'              => 33,  // AH: TRANSPORT BASIC
+            'transport'               => 34,  // AI: TRANSPORT
+            'medicalbasic'            => 35,  // AJ: MEDICAL BASIC
+            'medical'                 => 36,  // AK: MEDICAL
+            'total_allowance'         => 37,  // AL: TOTAL ALLOWANCE
+            'gross'                   => 38,  // AM: GROSS
+            'total_cash_emolument'    => 39,  // AN: total cash emolument
+            'total_assessable_income' => 40,  // AO: TOTAL ASSESSABLE INCOME
+            'emp_ssnit_13_percent'    => 41,  // AP: EMP SSNIT 13%
+            'ssnit_5_5_percent'       => 42,  // AQ: SSNIT 0.5%
+            'petra'                   => 43,  // AR: PETRA
+            'taxable_income'          => 44,  // AS: TAXABLE INCOME
+            'paye'                    => 45,  // AT: PAYE
+            'ot_tax'                  => 46,  // AU: OT TAX
+            'total_tax'               => 47,  // AV: TOTAL TAX
+            'absent_without_pay'      => 48,  // AW: ABSENT WITHOUT PAY
+            'salaryloan'              => 49,  // AX: SALARY ADVANCE/LOAN
+            'total_deductions'        => 50,  // AY: TOTAL DEDUCTIONS
+            'refunds'                 => 51,  // AZ: ARREARS / REFUND
+            'net_pay'                 => 52,  // BA: NET PAY
+        ];
+
+        $defaults58 = [
+            'staff_id'                => 2,
+            'name1'                   => 3,
+            'position'                => 4,
+            'department'              => 5,
+            'startdate'               => 6,
+            'basic'                   => 7,
+            'total_weekdays'          => 8,
+            'no_of_days_worked'       => null,
+            'public_holidays'         => null,
+            'leavepay'                => null,
+            'absent_days'             => 11,
+            'basic_earned'            => 12,
+            'nightdays'               => 13,
+            'weekdayOT_hours'         => 14,
+            'weekdayOT_rate'          => 15,
+            'weekdayOT_amount'        => 16,
+            'weekendOT_hours'         => 17,
+            'weekendOT_rate'          => 18,
+            'weekendOT_amount'        => 19,
+            'sunOT_hours'             => 20,
+            'sunOT_rate'              => 21,
+            'sunOT_amount'            => 22,
+            'fixedotbasic'            => 23,
+            'fixedot'                 => 24,
+            'total_overtime'          => 25,
+            'foodbasic'               => 26,
+            'food'                    => 27,
+            'airtimebasic'            => 28,
+            'airtime'                 => 29,
+            'nightallobasic'          => null,
+            'nightallo'               => 30,
+            'responsebasic'           => 31,
+            'responseallo'            => 32,
+            'transbasic'              => 33,
+            'transport'               => 34,
+            'medicalbasic'            => 35,
+            'medical'                 => 36,
+            'total_allowance'         => 37,
+            'gross'                   => 38,
+            'total_cash_emolument'    => 39,
+            'total_assessable_income' => 40,
+            'emp_ssnit_13_percent'    => 41,
+            'ssnit_5_5_percent'       => 42,
+            'petra'                   => 43,
+            'taxable_income'          => 44,
+            'paye'                    => 45,
+            'ot_tax'                  => 46,
+            'total_tax'               => 47,
+            'absent_without_pay'      => 48,
+            'salaryloan'              => 49,
+            'total_deductions'        => 50,
+            'refunds'                 => 51,
+            'net_pay'                 => 52,
+        ];
+
+        $defaults51 = [
+            'staff_id'                => 0,
+            'name1'                   => 1,
+            'position'                => 2,
+            'department'              => 3,
+            'startdate'               => 4,
+            'basic'                   => 5,
+            'total_weekdays'          => 6,
+            'no_of_days_worked'       => 7,
+            'public_holidays'         => null,
+            'leavepay'                => 8,
+            'absent_days'             => 9,
+            'basic_earned'            => 10,
+            'nightdays'               => 11,
+            'weekdayOT_hours'         => 12,
+            'weekdayOT_rate'          => 13,
+            'weekdayOT_amount'        => 14,
+            'weekendOT_hours'         => 15,
+            'weekendOT_rate'          => 16,
+            'weekendOT_amount'        => 17,
+            'sunOT_hours'             => 18,
+            'sunOT_rate'              => 19,
+            'sunOT_amount'            => 20,
+            'fixedotbasic'            => 21,
+            'fixedot'                 => 22,
+            'total_overtime'          => 23,
+            'foodbasic'               => 24,
+            'food'                    => 25,
+            'airtimebasic'            => 26,
+            'airtime'                 => 27,
+            'nightallobasic'          => null,
+            'nightallo'               => 28,
+            'responsebasic'           => 29,
+            'responseallo'            => 30,
+            'transbasic'              => 31,
+            'transport'               => 32,
+            'medicalbasic'            => 33,
+            'medical'                 => 34,
+            'total_allowance'         => 35,
+            'gross'                   => 36,
+            'total_cash_emolument'    => 37,
+            'total_assessable_income' => 38,
+            'emp_ssnit_13_percent'    => 39,
+            'ssnit_5_5_percent'       => 40,
+            'petra'                   => 41,
+            'taxable_income'          => 42,
+            'paye'                    => 43,
+            'ot_tax'                  => 44,
+            'total_tax'               => 45,
+            'absent_without_pay'      => 46,
+            'salaryloan'              => 47,
+            'total_deductions'        => 48,
+            'refunds'                 => 49,
+            'net_pay'                 => 50,
+        ];
+
+        $defaults49 = array_merge($defaults51, [
+            'total_cash_emolument'    => null,
+            'total_assessable_income' => null,
+            'emp_ssnit_13_percent'    => 37,
+            'ssnit_5_5_percent'       => 38,
+            'petra'                   => 39,
+            'taxable_income'          => 40,
+            'paye'                    => 41,
+            'ot_tax'                  => 42,
+            'total_tax'               => 43,
+            'absent_without_pay'      => 44,
+            'salaryloan'              => 45,
+            'total_deductions'        => 46,
+            'refunds'                 => 47,
+            'net_pay'                 => 48,
+        ]);
+
+        $defaults = match ($format) {
+            '58col' => $defaults58,
+            '51col' => $defaults51,
+            '49col' => $defaults49,
+            default => $defaults53,
+        };
+
+        // Explicit aliases (exact match after PayrollColumn::normalizeHeader)
+        $fieldAliases = [
+            'staff_id'                => ['Staff ID', 'StaffID', 'Employee ID', 'Staff No'],
+            'name1'                   => ['Name', 'Name1', 'Full Name', 'Employee Name', 'Staff Name'],
+            'position'                => ['Position', 'Role', 'Job Title', 'Designation'],
+            'department'              => ['Department', 'Dept', 'Shop'],
+            'startdate'               => ['Start Date (mm/dd/yyy)', 'Start Date (mm/dd/yyyy)', 'Start Date', 'Startdate', 'Date Joined'],
+            'basic'                   => ['Basic', 'Basic Salary', 'Base Salary'],
+            'total_weekdays'          => ['Legal Weekdays', 'Total Weekdays', 'Legal Workdays', 'Legal Work Days'],
+            'no_of_days_worked'       => ['Total Weekdays Present', 'Days Worked', 'No of Days Worked', 'Weekdays Present'],
+            'public_holidays'         => ['Public Holidays', 'Public Holiday', 'Holidays'],
+            'leavepay'                => ['Leave Days Taken', 'Leave Pay', 'Leave Days'],
+            'absent_days'             => ['Absent Days', 'Days Absent'],
+            'basic_earned'            => ['Basic Earned', 'Earned Basic', 'Basic Pay Earned'],
+            'nightdays'               => ['Total Night Days Present', 'Night Days', 'Nightdays', 'Night Days Present'],
+            'weekdayOT_hours'         => ['Weekdays OT Hours', 'Weekday OT Hours', 'Weekdayot Hours'],
+            'weekdayOT_rate'          => ['Weekday OT Rate', 'Weekdays OT Rate', 'Weekdayot Rate'],
+            'weekdayOT_amount'        => ['Weekday OT Amount', 'Weekdays OT Amount', 'Weekday Overtime'],
+            'weekendOT_hours'         => ['Saturdays OT Hours', 'Saturday OT Hours', 'Weekend OT Hours', 'Weekendot Hours'],
+            'weekendOT_rate'          => ['Saturday OT Rate', 'Saturdays OT Rate', 'Weekend OT Rate', 'Weekendot Rate'],
+            'weekendOT_amount'        => ['Saturday OT Amount', 'Saturdays OT Amount', 'Weekend OT Amount', 'Weekend Overtime'],
+            'sunOT_hours'             => ['Sunday OT Hours', 'Sun OT Hours', 'Sunot Hours'],
+            'sunOT_rate'              => ['Sunday OT Rate', 'Sun OT Rate', 'Sunot Rate'],
+            'sunOT_amount'            => ['Sunday OT Amount', 'Sun OT Amount', 'Sunot Amount', 'Sunday Overtime'],
+            'fixedotbasic'            => ['Fixed OT Basic', 'Fixedotbasic'],
+            'fixedot'                 => ['Fixed OT', 'Fixed Overtime'],
+            'total_overtime'          => ['Total Overtime', 'Total OT'],
+            'foodbasic'               => ['Food Basic', 'Foodbasic'],
+            'food'                    => ['Food', 'Food Allowance'],
+            'airtimebasic'            => ['Airtime Basic', 'Airtimebasic'],
+            'airtime'                 => ['Airtime', 'Airtime Allowance'],
+            'nightallobasic'          => ['Night Allow. Basic', 'Night Allow Basic', 'Night Allowance Basic', 'Nightallobasic'],
+            'nightallo'               => ['Night Allowance', 'Nightallo', 'Night Allow'],
+            'responsebasic'           => ['Responsibility Allow. Basic', 'Responsibility Allowance Basic', 'Response Basic', 'Responsebasic'],
+            'responseallo'            => ['Responsibility Allowance', 'Responsibility Allow.', 'Response Allowance', 'Responseallo'],
+            'transbasic'              => ['Transport Basic', 'Transbasic'],
+            'transport'               => ['Transport', 'Transport Allowance'],
+            'medicalbasic'            => ['Medical Basic', 'Medicalbasic'],
+            'medical'                 => ['Medical', 'Medical Allowance'],
+            'total_allowance'         => ['Total Allowance', 'Total Allowances'],
+            'gross'                   => ['Gross', 'Gross Salary', 'Total Gross'],
+            'total_cash_emolument'    => ['total cash emolument', 'Total Cash Emoluments', 'Cash Emolument'],
+            'total_assessable_income' => ['TOTAL ASSESSABLE INCOME', 'Assessable Income'],
+            'emp_ssnit_13_percent'    => ['EMP SSNIT 13%', 'Employer SSNIT (13%)', 'Employer SSNIT', 'SSNIT 13%'],
+            'ssnit_5_5_percent'       => ['SSNIT 0.5%', 'Employee SSNIT (0.5%)', 'Employee SSNIT (5.5%)', 'SSNIT 5.5%', 'Employee SSNIT'],
+            'petra'                   => ['PETRA', 'Petra 5%', 'Tier 2'],
+            'taxable_income'          => ['TAXABLE INCOME', 'Taxable Base'],
+            'paye'                    => ['PAYE', 'PAYE Tax', 'Income Tax'],
+            'ot_tax'                  => ['OT TAX', 'Overtime Tax'],
+            'total_tax'               => ['TOTAL TAX', 'Tax Total'],
+            'absent_without_pay'      => ['ABSENT WITHOUT PAY', 'AWOP', 'Absent Deduction'],
+            'salaryloan'              => ['SALARY ADVANCE/LOAN', 'Salary Advance / Loan', 'Salary Loan', 'Salary Advance'],
+            'total_deductions'        => ['TOTAL DEDUCTIONS', 'Total Deduction'],
+            'refunds'                 => ['ARREARS / REFUND', 'Arrears/Refund', 'Refunds', 'Refund'],
+            'net_pay'                 => ['NET PAY', 'Netpay', 'Take Home Pay'],
+        ];
+
+        // Merge live labels & aliases configured in Admin -> Payroll Columns -> Standard Columns
+        try {
+            $stdCols = \App\Models\PayrollColumn::getStandardColumnsWithOverrides('shefer', true);
+            $canonicalKeyToDbKey = [
+                'name'            => 'name1',
+                'weekdayot_hours' => 'weekdayOT_hours',
+                'weekdayot_rate'  => 'weekdayOT_rate',
+                'weekendot_hours' => 'weekendOT_hours',
+                'weekendot_rate'  => 'weekendOT_rate',
+                'sunot_hours'     => 'sunOT_hours',
+                'sunot_rate'      => 'sunOT_rate',
+            ];
+
+            foreach ($stdCols as $sc) {
+                if (!($sc['is_active'] ?? true)) {
+                    continue;
+                }
+                $rawKey = (string) ($sc['column_name'] ?? '');
+                $targetKey = $canonicalKeyToDbKey[strtolower($rawKey)] ?? $rawKey;
+                if (!array_key_exists($targetKey, $fieldAliases)) {
+                    continue;
+                }
+
+                $customAliases = [];
+                if (!empty($sc['display_label'])) {
+                    $customAliases[] = trim((string) $sc['display_label']);
+                }
+                if (!empty($sc['header_aliases'])) {
+                    foreach (preg_split('/[,;|\n\r]+/', (string) $sc['header_aliases']) as $alias) {
+                        $trimmed = trim($alias);
+                        if ($trimmed !== '' && !in_array(strtolower($trimmed), ['rate', 'amount'], true)) {
+                            $customAliases[] = $trimmed;
+                        }
+                    }
+                }
+                // User-configured label & aliases take priority before hardcoded defaults
+                $fieldAliases[$targetKey] = array_values(array_unique(array_merge($customAliases, $fieldAliases[$targetKey])));
+            }
+        } catch (\Throwable $e) {
+            Log::warning('SheferPay: could not load PayrollColumn overrides: ' . $e->getMessage());
+        }
+
+        // Prevent generic "basic" from accidentally matching "Basic Earned" or "Rate" from colliding
+        $normalizedHeaders = [];
+        foreach ($headerRow as $idx => $rawHeader) {
+            $norm = \App\Models\PayrollColumn::normalizeHeader((string) $rawHeader);
+            if ($norm !== '') {
+                $normalizedHeaders[$idx] = $norm;
+            }
+        }
+
+        $map = [];
+        $usedIndexes = [];
+
+        foreach ($fieldAliases as $field => $aliases) {
+            foreach ($aliases as $alias) {
+                $normAlias = \App\Models\PayrollColumn::normalizeHeader($alias);
+                if ($normAlias === '' || in_array($normAlias, ['rate', 'amount'], true)) {
+                    continue;
+                }
+                foreach ($normalizedHeaders as $idx => $normHeader) {
+                    if (isset($usedIndexes[$idx])) {
+                        continue;
+                    }
+                    if ($normHeader === $normAlias) {
+                        $map[$field] = $idx;
+                        $usedIndexes[$idx] = true;
+                        break 2;
+                    }
+                }
+            }
+        }
+
+        // Resolve duplicate OT RATE / AMOUNT columns relative to each OT hours column
+        $otGroups = [
+            ['weekdayOT_hours', 'weekdayOT_rate', 'weekdayOT_amount'],
+            ['weekendOT_hours', 'weekendOT_rate', 'weekendOT_amount'],
+            ['sunOT_hours', 'sunOT_rate', 'sunOT_amount'],
+        ];
+        foreach ($otGroups as [$hoursKey, $rateKey, $amountKey]) {
+            if (!isset($map[$hoursKey])) {
+                continue;
+            }
+            $hIdx = $map[$hoursKey];
+            if (!isset($map[$rateKey]) && isset($normalizedHeaders[$hIdx + 1]) && $normalizedHeaders[$hIdx + 1] === 'rate') {
+                $map[$rateKey] = $hIdx + 1;
+            }
+            if (!isset($map[$amountKey]) && isset($normalizedHeaders[$hIdx + 2]) && $normalizedHeaders[$hIdx + 2] === 'amount') {
+                $map[$amountKey] = $hIdx + 2;
+            }
+        }
+
+        // Fill any remaining fields from format positional defaults (only if that format provides them)
+        foreach ($defaults as $field => $defIdx) {
+            if (!isset($map[$field])) {
+                $map[$field] = $defIdx;
+            }
+        }
+
+        return $map;
+    }
+
+    private function mapSheferRowByHeaderMap(array $row, array $map): array
+    {
+        $str = fn (string $k) => (isset($map[$k]) && $map[$k] !== null)
+            ? (trim((string) ($row[$map[$k]] ?? '')) ?: null)
+            : null;
+        $num = fn (string $k) => (isset($map[$k]) && $map[$k] !== null)
+            ? $this->num($row[$map[$k]] ?? null)
+            : null;
+
+        return [
+            'staff_id'                => $str('staff_id'),
+            'name1'                   => $str('name1'),
+            'position'                => $str('position'),
+            'department'              => $str('department'),
+            'startdate'               => $str('startdate'),
+            'basic'                   => $num('basic'),
+            'total_weekdays'          => $num('total_weekdays'),
+            'no_of_days_worked'       => $num('no_of_days_worked'),
+            'public_holidays'         => $num('public_holidays'),
+            'leavepay'                => $num('leavepay'),
+            'absent_days'             => $num('absent_days'),
+            'basic_earned'            => $num('basic_earned'),
+            'nightdays'               => $num('nightdays'),
+            'weekdayOT_hours'         => $num('weekdayOT_hours'),
+            'weekdayOT_rate'          => $num('weekdayOT_rate'),
+            'weekdayOT_amount'        => $num('weekdayOT_amount'),
+            'weekendOT_hours'         => $num('weekendOT_hours'),
+            'weekendOT_rate'          => $num('weekendOT_rate'),
+            'weekendOT_amount'        => $num('weekendOT_amount'),
+            'sunOT_hours'             => $num('sunOT_hours'),
+            'sunOT_rate'              => $num('sunOT_rate'),
+            'sunOT_amount'            => $num('sunOT_amount'),
+            'fixedotbasic'            => $num('fixedotbasic'),
+            'fixedot'                 => $num('fixedot'),
+            'total_overtime'          => $num('total_overtime'),
+            'foodbasic'               => $num('foodbasic'),
+            'food'                    => $num('food'),
+            'airtimebasic'            => $num('airtimebasic'),
+            'airtime'                 => $num('airtime'),
+            'nightallobasic'          => $num('nightallobasic'),
+            'nightallo'               => $num('nightallo'),
+            'responsebasic'           => $num('responsebasic'),
+            'responseallo'            => $num('responseallo'),
+            'transbasic'              => $num('transbasic'),
+            'transport'               => $num('transport'),
+            'medicalbasic'            => $num('medicalbasic'),
+            'medical'                 => $num('medical'),
+            'total_allowance'         => $num('total_allowance'),
+            'gross'                   => $num('gross'),
+            'total_cash_emolument'    => $num('total_cash_emolument'),
+            'total_assessable_income' => $num('total_assessable_income'),
+            'emp_ssnit_13_percent'    => $num('emp_ssnit_13_percent'),
+            'ssnit_5_5_percent'       => $num('ssnit_5_5_percent'),
+            'petra'                   => $num('petra'),
+            'taxable_income'          => $num('taxable_income'),
+            'paye'                    => $num('paye'),
+            'ot_tax'                  => $num('ot_tax'),
+            'total_tax'               => $num('total_tax'),
+            'absent_without_pay'      => $num('absent_without_pay'),
+            'salaryloan'              => $num('salaryloan'),
+            'total_deductions'        => $num('total_deductions'),
+            'refunds'                 => $num('refunds'),
+            'net_pay'                 => $num('net_pay'),
+        ];
     }
 
     // ─────────────────────────────────────────────────────────────────────
@@ -590,7 +1032,7 @@ class SheferPayController extends Controller
     }
 
     // ─────────────────────────────────────────────────────────────────────
-    //  TEMPLATE — NOW 51 COLUMNS (legacy 49 + 2 new)
+    //  TEMPLATE — 53 COLUMNS matching updated Shefer Excel (A→BA)
     // ─────────────────────────────────────────────────────────────────────
     public function downloadTemplate()
     {
@@ -602,43 +1044,42 @@ class SheferPayController extends Controller
         $sheet = $spreadsheet->getActiveSheet();
 
         $headers = [
-            'Staff ID', 'Name', 'Position', 'Department', 'Start Date',
-            'Basic Salary', 'Total Weekdays', 'Days Worked', 'Leave Pay', 'Absent Days', 'Basic Earned',
-            'Night Days',
-            'Weekday OT Hours', 'Weekday OT Rate', 'Weekday OT Amount',
-            'Weekend OT Hours', 'Weekend OT Rate', 'Weekend OT Amount',
-            'Sunday OT Hours', 'Sunday OT Rate', 'Sunday OT Amount',
-            'Fixed OT Basic', 'Fixed OT', 'Total Overtime',
-            'Food Basic', 'Food Allowance',
-            'Airtime Basic', 'Airtime Allowance',
-            'Night Allowance',
-            'Response Basic', 'Response Allowance',
-            'Transport Basic', 'Transport Allowance',
-            'Medical Basic', 'Medical Allowance',
-            'Total Allowance',
-            'Gross Salary',
-            'Total Cash Emolument',        // ★ NEW (col AL)
-            'Total Assessable Income',     // ★ NEW (col AM)
-            'Employer SSNIT (13%)',
-            'Employee SSNIT (5.5%)',
+            'STAFF ID', 'NAME', 'POSITION', 'DEPARTMENT', 'START DATE (mm/dd/yyy)',
+            'BASIC', 'LEGAL WEEKDAYS', 'TOTAL WEEKDAYS PRESENT', 'PUBLIC HOLIDAYS',
+            'LEAVE DAYS TAKEN', 'ABSENT DAYS', 'BASIC EARNED', 'TOTAL NIGHT DAYS PRESENT',
+            'WEEKDAYS OT HOURS', 'RATE', 'AMOUNT',
+            'SATURDAYS OT HOURS', 'RATE', 'AMOUNT',
+            'SUNDAY OT HOURS', 'RATE', 'AMOUNT',
+            'FIXED OT BASIC', 'FIXED OT', 'TOTAL OVERTIME',
+            'FOOD BASIC', 'FOOD',
+            'AIRTIME BASIC', 'AIRTIME',
+            'NIGHT ALLOW. BASIC', 'NIGHT ALLOWANCE',
+            'RESPONSIBILITY ALLOW. BASIC', 'RESPONSIBILITY ALLOWANCE',
+            'TRANSPORT BASIC', 'TRANSPORT',
+            'MEDICAL BASIC', 'MEDICAL',
+            'TOTAL ALLOWANCE',
+            'GROSS',
+            'total cash emolument',
+            'TOTAL ASSESSABLE INCOME',
+            'EMP SSNIT 13%',
+            'SSNIT 0.5%',
             'PETRA',
-            'Taxable Income', 'PAYE', 'OT Tax', 'Total Tax',
-            'Absent Without Pay', 'Salary Loan',
-            'Total Deductions', 'Refunds', 'Net Pay',
+            'TAXABLE INCOME', 'PAYE', 'OT TAX', 'TOTAL TAX',
+            'ABSENT WITHOUT PAY', 'SALARY ADVANCE/LOAN',
+            'TOTAL DEDUCTIONS', 'ARREARS / REFUND', 'NET PAY',
         ];
 
         // Example row
         $exampleRow = [
-            'SHF001', 'John Doe', 'Machine Operator', 'Production', '2023-01-15',
-            3500.00, 22, 22, 0.00, 0, 3500.00,
-            0,
-            0, 0, 0.00,
-            0, 0, 0.00,
-            0, 0, 0.00,
+            'SBPSHF001', 'John Doe', 'Machine Operator', 'Production', '2023-01-15',
+            3500.00, 19, 19, 1, 0, 0, 3500.00, 0,
+            0, 1.5, 0.00,
+            0, 2, 0.00,
+            0, 3, 0.00,
             0.00, 0.00, 0.00,
             0.00, 0.00,
             0.00, 0.00,
-            0.00,
+            0.00, 0.00,
             0.00, 0.00,
             0.00, 0.00,
             0.00, 0.00,
@@ -647,11 +1088,11 @@ class SheferPayController extends Controller
             3500.00,
             3500.00,
             455.00,
-            192.50,
+            17.50,
             175.00,
-            3132.50, 420.00, 0.00, 420.00,
+            3307.50, 420.00, 0.00, 420.00,
             0.00, 0.00,
-            787.50, 0.00, 2712.50,
+            612.50, 0.00, 2887.50,
         ];
 
         // Inject custom columns dynamically into headers & example data!

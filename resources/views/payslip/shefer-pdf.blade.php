@@ -199,8 +199,8 @@
     @php
         $cashEmolumentCol = isset($customColumns) ? $customColumns->firstWhere('column_name', 'total_cash_emolument') : null;
         $assessableCol    = isset($customColumns) ? $customColumns->firstWhere('column_name', 'total_assessable_income') : null;
-        $cashLabel        = $cashEmolumentCol ? $cashEmolumentCol->display_label : 'Total Cash Emolument';
-        $assessableLabel  = $assessableCol ? $assessableCol->display_label : 'Total Assessable Income';
+        $cashLabel        = $columnLabels['total_cash_emolument'] ?? ($cashEmolumentCol ? $cashEmolumentCol->display_label : 'Total Cash Emolument');
+        $assessableLabel  = $columnLabels['total_assessable_income'] ?? ($assessableCol ? $assessableCol->display_label : 'Total Assessable Income');
     @endphp
     <tr class="reference-row">
         <td colspan="2">{{ $cashLabel }}</td>
