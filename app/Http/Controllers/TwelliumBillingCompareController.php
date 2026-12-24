@@ -799,7 +799,7 @@ PROMPT;
                     $detectedType = $hasStaff && !$hasName ? 'overtime' : 'billing';
                     $headerRowIdx = (int) $rIdx;
                     foreach ($normalized as $col => $label) {
-                        if ($label !== '') {
+                        if ($label !== '' && !isset($colMap[$label])) {
                             $colMap[$label] = $col;
                         }
                     }
@@ -926,6 +926,13 @@ PROMPT;
             ];
         }
 
+        $maxColIdx = 21; // Column U default
+        foreach ($colMap as $colLetter) {
+            $maxColIdx = max($maxColIdx, Coordinate::columnIndexFromString($colLetter));
+        }
+        $statusCol = Coordinate::stringFromColumnIndex($maxColIdx + 1);
+        $origIdCol = Coordinate::stringFromColumnIndex($maxColIdx + 2);
+
         return [
             'doc1_type' => 'billing',
             'sheet_name' => $sheet->getTitle(),
@@ -933,8 +940,8 @@ PROMPT;
             'header_rows' => [$headerRowIdx],
             'id_col' => $idCol,
             'name_col' => $nameCol,
-            'status_col' => 'V',
-            'orig_id_col' => 'W',
+            'status_col' => $statusCol,
+            'orig_id_col' => $origIdCol,
             'secondary_sheets' => [],
             'meta' => [
                 'doc1_type' => 'billing',

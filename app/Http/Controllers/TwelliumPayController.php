@@ -138,7 +138,7 @@ public function export(Request $request)
             $query->where(function ($q) use ($search) {
                 $q->where('tp.employ', 'like', "%{$search}%")
                   ->orWhereRaw('COALESCE(NULLIF(TRIM(bd.name), ""), tp.name) LIKE ?', ["%{$search}%"])
-                  ->orWhereRaw('COALESCE(NULLIF(TRIM(TRIM(bd.shop), ""), tp.department) LIKE ?', ["%{$search}%"])
+                  ->orWhereRaw('COALESCE(NULLIF(TRIM(bd.shop), ""), tp.department) LIKE ?', ["%{$search}%"])
                   ->orWhere('bd.bank', 'like', "%{$search}%");
             });
         }
@@ -229,12 +229,13 @@ public function export(Request $request)
    public function upload(Request $request)
     {
         $request->validate([
-            'file' => ['required', 'file', 'extensions:xlsx,xls,csv,ods', 'max:2048'],
+            'file' => ['required', 'file', 'extensions:xlsx,xls,csv,ods', 'max:20480'],
             'month' => ['required', 'date_format:Y-m'],
         ]);
 
+        $selectedMonth = $request->input('month');
+
         try {
-            $selectedMonth = $request->input('month');
             session(['selected_month' => $selectedMonth]);
             $date = Carbon::createFromFormat('Y-m', $selectedMonth);
             $tableName = 'twellium' . strtolower($date->format('F')) . $date->format('y');
@@ -254,8 +255,35 @@ public function export(Request $request)
                 $reader = new \PhpOffice\PhpSpreadsheet\Reader\Xlsx();
             }
             $reader->setReadDataOnly(true);
+
+            // Prefer "SBP COMPANY" sheet when present so we avoid loading unrelated invoice/external-link tabs
+            $targetSheetName = null;
+            if (method_exists($reader, 'listWorksheetNames')) {
+                try {
+                    $sheetNames = $reader->listWorksheetNames($file->getRealPath());
+                    foreach ($sheetNames as $sn) {
+                        if (strtoupper(trim($sn)) === 'SBP COMPANY') {
+                            $targetSheetName = $sn;
+                            $reader->setLoadSheetsOnly([$sn]);
+                            break;
+                        }
+                    }
+                } catch (\Throwable $e) {
+                    // Fallback to loading default workbook
+                }
+            }
+
             $spreadsheet = $reader->load($file->getRealPath());
-            $sheet = $spreadsheet->getActiveSheet();
+            $sheet = ($targetSheetName && $spreadsheet->sheetNameExists($targetSheetName))
+                ? $spreadsheet->getSheetByName($targetSheetName)
+                : $spreadsheet->getActiveSheet();
+
+            // Detect new Twellium Kumasi "SBP COMPANY" Invoice Payroll format (Row 6 headers: ID, NAME, DAYS, HRS, ..., TAKE HOME)
+            $sbpHeaderRow = $this->detectSbpInvoiceHeaderRow($sheet);
+            if ($sbpHeaderRow !== null) {
+                return $this->uploadSbpInvoiceSheet($sheet, $sbpHeaderRow, $tableName, $selectedMonth);
+            }
+
             $rows = $sheet->toArray(null, true, false, false);
 
             if (empty($rows)) {
@@ -518,7 +546,9 @@ public function export(Request $request)
             if (!empty($validRecords)) {
                 $tableCols = \Illuminate\Support\Facades\Schema::getColumnListing($tableName);
                 $safeRecords = !empty($tableCols) ? array_map(fn($r) => array_intersect_key($r, array_flip($tableCols)), $validRecords) : $validRecords;
-                DB::table($tableName)->insert($safeRecords);
+                foreach (array_chunk($safeRecords, 200) as $chunk) {
+                    DB::table($tableName)->insert($chunk);
+                }
                 Log::info("Upload: Inserted " . count($validRecords) . " records into {$tableName}");
             } else {
                 Log::warning("Upload: No valid records to insert into {$tableName}");
@@ -557,77 +587,169 @@ public function export(Request $request)
  }
  }
 
- /**
-     * Download Excel template
+    /**
+     * Download Excel template (matches the Twellium Kumasi "SBP COMPANY" invoice payroll format).
      */
     public function downloadTemplate()
     {
         $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
         $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('SBP COMPANY');
 
-        $headers = [
-            'Staff ID', 'Name', 'Department', 'Date Employed',
-            'Expected Work Days', 'Total Hours Worked',
-            'Basic', 'Basic Earned', 'Food Allowance', 'Night Allowance',
-            'Refund', 'Allowance', 'Total Cash Emolument', 'Deduction', 'Total Assessable Income',
-            'SSNIT EE', 'PETRA', 'Taxable Income', 'PAYE', 'SSF', 'Welfare',
-            'Medical Insurance', 'Workmens Compensation', 'Risk Allowance',
-            'End of Year', 'PPE', 'Staff Cost', 'Mgt Fee', 'GFL', 'NHIL',
-            'COVID', 'VAT', 'C2C',
-            'Weekday OT Hours', 'Weekday OT Rate', 'Weekday OT Amount',
-            'Offday/Holiday OT Hours', 'Offday/Holiday OT Rate', 'Offday/Holiday OT Total',
-            'Special Day OT Hours', 'Special Day OT Rate', 'Special Day OT Amount',
-            'Total Overtime Amount', 'Overtime Tax',
-            'Total Taxation', 'Total Deductions', 'Net Pay'
+        $spreadsheet->getDefaultStyle()->getFont()->setName('Calibri')->setSize(10);
+
+        // Title block merged across D:K so it does not widen column D (DAYS)
+        $sheet->mergeCells('D1:K1');
+        $sheet->mergeCells('D2:K2');
+        $sheet->mergeCells('D3:K3');
+        $sheet->setCellValue('D1', 'Twellium Industrial Company - Kumasi');
+        $sheet->setCellValue('D2', 'Salary Summary for SBP COMPANY');
+        $sheet->setCellValue('D3', 'Salary Period: 23-November-2026 - 15-December-2026');
+        $sheet->getStyle('D1:D3')->getFont()->setBold(true)->setSize(11);
+        $sheet->getStyle('D1:D3')->getAlignment()
+            ->setHorizontal(\PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_CENTER)
+            ->setVertical(\PhpOffice\PhpSpreadsheet\Style\Alignment::VERTICAL_CENTER);
+
+        // Row 6 headers (B:AG, leaving col V blank as in the Twellium Kumasi invoice workbook)
+        $headersByCol = [
+            'B'  => 'ID',
+            'C'  => 'NAME',
+            'D'  => 'DAYS',
+            'E'  => 'HRS',
+            'F'  => 'BASIC',
+            'G'  => 'EARNED',
+            'H'  => 'ALLOW',
+            'I'  => 'DED',
+            'J'  => 'SSNIT',
+            'K'  => 'MED',
+            'L'  => 'EOY',
+            'M'  => 'WMC',
+            'N'  => 'RISK_ALLOW',
+            'O'  => 'FOOD_ALLOW',
+            'P'  => 'COST',
+            'Q'  => 'MGNT_FEE',
+            'R'  => 'VAT',
+            'S'  => 'GTF_NHIL',
+            'T'  => 'WHT',
+            'U'  => 'TOTAL',
+            'W'  => 'SSNIT EE (0.5%)',
+            'X'  => 'PETRA (5%)',
+            'Y'  => 'TAXABLE INCOME',
+            'Z'  => 'PAYE',
+            'AA' => 'NOTICE IN LIEU',
+            'AB' => 'REFUND',
+            'AC' => 'EOY',
+            'AD' => 'EOY TAX',
+            'AE' => 'DEDUCTIONS',
+            'AF' => 'TOTAL DEDUCTIONS',
+            'AG' => 'TAKE HOME',
         ];
 
-        $nullRow = null;
-        \App\Models\PayrollColumn::augmentTemplate($headers, $nullRow, 'twellium');
-        $sheet->fromArray($headers, null, 'A1');
-
-        // Example row
-        $exampleData = [
-            'EMP00123', 'Ama Serwaa', 'Operations', '2022-03-15',
-            22, 176.5,
-            4800.00, 4800.00, 400.00, 600.00,
-            150.00, 1150.00, 7100.00, 200.00, 6900.00,
-            264.00, 240.00, 6396.00, 850.00, 100.00, 180.00,
-            120.00, 300.00, 0.00,
-            80.00, 80.00, 7434.00, 1200.00, 135.00, 135.00,
-            57.00, 150.00, 8916.00,
-            12.5, 45.00, 562.50,
-            8.0, 90.00, 720.00,
-            0.0, 0.00, 0.00,
-            1282.50, 192.38,
-            1042.38, 1656.38, 5897.62
-        ];
-
-        $sheet->fromArray($exampleData, null, 'A2');
-
-        // Professional Styling
-        $sheet->getParent()->getDefaultStyle()->getFont()->setName('Calibri')->setSize(11);
-        $headerStyle = $sheet->getStyle('A1:AU1');
-        $headerStyle->getFont()->setBold(true);
-        $headerStyle->getFill()
-            ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
-            ->getStartColor()->setARGB('BBDEFE');
-
-        // Highlight the two new columns (M1: Total Cash Emolument, O1: Total Assessable Income)
-        $sheet->getStyle('M1')->getFill()->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)->getStartColor()->setRGB('FFFF00');
-        $sheet->getStyle('O1')->getFill()->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)->getStartColor()->setRGB('FFFF00');
-
-        // Auto-fit all columns A to AU
-        for ($col = 1; $col <= count($headers); $col++) {
-            $colLetter = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($col);
-            $sheet->getColumnDimension($colLetter)->setAutoSize(true);
+        foreach ($headersByCol as $col => $label) {
+            $sheet->setCellValue("{$col}6", $label);
         }
 
-        // Instruction note
-        $sheet->setCellValue('A4',
-            'INSTRUCTIONS: Fill only the required fields. All amounts in GHS. Do NOT add commas, GH¢ or text in number columns. Dates: YYYY-MM-DD or DD/MM/YYYY. Yellow columns M and O are the newly added Total Cash Emolument and Total Assessable Income.'
-        );
+        // Header bar styling (matches dark navy #1F3A5F in December 2026 workbook)
+        $sheet->getRowDimension(6)->setRowHeight(26);
+        $headerStyle = $sheet->getStyle('A6:AG6');
+        $headerStyle->getFont()->setBold(true)->setSize(10)->getColor()->setARGB('FFFFFFFF');
+        $headerStyle->getFill()
+            ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
+            ->getStartColor()->setARGB('FF1F3A5F');
+        $headerStyle->getAlignment()
+            ->setHorizontal(\PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_CENTER)
+            ->setVertical(\PhpOffice\PhpSpreadsheet\Style\Alignment::VERTICAL_CENTER)
+            ->setWrapText(true);
+        $headerStyle->getBorders()->getAllBorders()
+            ->setBorderStyle(\PhpOffice\PhpSpreadsheet\Style\Border::BORDER_THIN)
+            ->getColor()->setARGB('FF1F3A5F');
 
-        $writer = \PhpOffice\PhpSpreadsheet\IOFactory::createWriter($spreadsheet, 'Xlsx');
+        // Keep blank spacer column V unstyled-light/narrow
+        $sheet->getStyle('V6')->getFill()
+            ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
+            ->getStartColor()->setARGB('FFFFFFFF');
+
+        // Department & Role banner rows (Rows 8–9)
+        $sheet->mergeCells('B8:C8');
+        $sheet->setCellValue('B8', 'Production Department');
+        $sheet->getRowDimension(8)->setRowHeight(20);
+        $deptStyle = $sheet->getStyle('B8:C8');
+        $deptStyle->getFont()->setBold(true)->getColor()->setARGB('FFFFFFFF');
+        $deptStyle->getFill()
+            ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
+            ->getStartColor()->setARGB('FF1F3A5F');
+        $deptStyle->getAlignment()
+            ->setHorizontal(\PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_CENTER)
+            ->setVertical(\PhpOffice\PhpSpreadsheet\Style\Alignment::VERTICAL_CENTER);
+
+        $sheet->mergeCells('B9:C9');
+        $sheet->setCellValue('B9', 'Factory Hand');
+        $sheet->getRowDimension(9)->setRowHeight(20);
+        $roleStyle = $sheet->getStyle('B9:C9');
+        $roleStyle->getFont()->setBold(true)->getColor()->setARGB('FF991B1B');
+        $roleStyle->getFill()
+            ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
+            ->getStartColor()->setARGB('FFFEE2E2');
+        $roleStyle->getAlignment()
+            ->setHorizontal(\PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_CENTER)
+            ->setVertical(\PhpOffice\PhpSpreadsheet\Style\Alignment::VERTICAL_CENTER);
+
+        // Example employee row (Row 10)
+        $example = [
+            'A' => 1, 'B' => 'SBPTWLM1215', 'C' => 'Ernest Kofi Amoako',
+            'D' => 16, 'F' => 715.99, 'G' => 715.99, 'H' => 22.82, 'I' => 0,
+            'J' => 93.08, 'K' => 50.12, 'L' => 14.32, 'M' => 35.80, 'N' => 0, 'O' => 0,
+            'P' => 932.13, 'Q' => 71.60, 'R' => 10.74, 'S' => 3.58, 'T' => 5.37, 'U' => 1012.68,
+            'W' => 3.58, 'X' => 35.80, 'Y' => 699.43, 'Z' => 7.14, 'AA' => 0, 'AB' => 0,
+            'AC' => 0, 'AD' => 0, 'AE' => 0, 'AF' => 46.52, 'AG' => 692.29,
+        ];
+        foreach ($example as $col => $val) {
+            $sheet->setCellValue("{$col}10", $val);
+        }
+        $sheet->setCellValueExplicit('E10', '128:00', \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
+
+        $sheet->getRowDimension(10)->setRowHeight(19);
+        $row10Style = $sheet->getStyle('A10:AG10');
+        $row10Style->getBorders()->getAllBorders()
+            ->setBorderStyle(\PhpOffice\PhpSpreadsheet\Style\Border::BORDER_THIN)
+            ->getColor()->setARGB('FFD1D5DB');
+        $row10Style->getAlignment()->setVertical(\PhpOffice\PhpSpreadsheet\Style\Alignment::VERTICAL_CENTER);
+        $sheet->getStyle('A10')->getAlignment()->setHorizontal(\PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_CENTER);
+        $sheet->getStyle('B10:C10')->getAlignment()->setHorizontal(\PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_LEFT);
+        $sheet->getStyle('E10')->getAlignment()->setHorizontal(\PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_CENTER);
+        $sheet->getStyle('D10')->getNumberFormat()->setFormatCode('#,##0.00');
+        $sheet->getStyle('F10:U10')->getNumberFormat()->setFormatCode('#,##0.00');
+        $sheet->getStyle('W10:AG10')->getNumberFormat()->setFormatCode('#,##0.00');
+        $sheet->getStyle('D10')->getAlignment()->setHorizontal(\PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_RIGHT);
+        $sheet->getStyle('F10:U10')->getAlignment()->setHorizontal(\PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_RIGHT);
+        $sheet->getStyle('W10:AG10')->getAlignment()->setHorizontal(\PhpOffice\PhpSpreadsheet\Style\Alignment::HORIZONTAL_RIGHT);
+
+        // Explicit compact column widths (avoids auto-size bloat from titles/instructions)
+        $colWidths = [
+            'A' => 8,  'B' => 18, 'C' => 28, 'D' => 10, 'E' => 10,
+            'F' => 12, 'G' => 12, 'H' => 11, 'I' => 10, 'J' => 10,
+            'K' => 10, 'L' => 10, 'M' => 10, 'N' => 13, 'O' => 13,
+            'P' => 12, 'Q' => 12, 'R' => 10, 'S' => 11, 'T' => 10,
+            'U' => 13, 'V' => 4,  'W' => 15, 'X' => 12, 'Y' => 16,
+            'Z' => 10, 'AA' => 15, 'AB' => 11, 'AC' => 10, 'AD' => 11,
+            'AE' => 13, 'AF' => 17, 'AG' => 14,
+        ];
+        foreach ($colWidths as $colLetter => $width) {
+            $sheet->getColumnDimension($colLetter)->setWidth($width);
+        }
+
+        // Instruction note merged across B12:L12 with wrap text
+        $sheet->mergeCells('B12:L12');
+        $sheet->getRowDimension(12)->setRowHeight(32);
+        $sheet->setCellValue(
+            'B12',
+            'INSTRUCTIONS: Keep sheet name "SBP COMPANY" and Row 6 headers (B:AG). Hours (col E) may be HH:MM (e.g. 128:00) or decimal. Column V is intentionally blank. Both this SBP COMPANY invoice layout and the legacy flat format are accepted on upload.'
+        );
+        $sheet->getStyle('B12:L12')->getFont()->setItalic(true)->setSize(9)->getColor()->setARGB('FF4B5563');
+        $sheet->getStyle('B12:L12')->getAlignment()
+            ->setWrapText(true)
+            ->setVertical(\PhpOffice\PhpSpreadsheet\Style\Alignment::VERTICAL_CENTER);
+
         $fileName = 'twellium_template.xlsx';
         $writer = new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet);
 
@@ -1100,5 +1222,302 @@ public function export(Request $request)
 
         return redirect()->route('twelliumpay.index', ['month' => $month])
             ->with('success', "Deleted {$deleted} OT records for {$formattedMonth}.");
+    }
+
+    /**
+     * Detect the new Twellium Kumasi "SBP COMPANY" Invoice Payroll header row (1-indexed).
+     * Returns null if the sheet uses the standard flat template format.
+     */
+    private function detectSbpInvoiceHeaderRow(\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet): ?int
+    {
+        $maxScanRow = min(15, $sheet->getHighestRow());
+        $maxColIdx = min(40, \PhpOffice\PhpSpreadsheet\Cell\Coordinate::columnIndexFromString($sheet->getHighestColumn()));
+
+        for ($r = 1; $r <= $maxScanRow; $r++) {
+            $labels = [];
+            for ($c = 1; $c <= $maxColIdx; $c++) {
+                $col = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($c);
+                $val = $sheet->getCell($col . $r)->getValue();
+                if (!is_string($val)) {
+                    continue;
+                }
+                $norm = strtoupper(trim(preg_replace('/[\s\xc2\xa0]+/u', ' ', $val)));
+                if ($norm !== '') {
+                    $labels[$norm] = true;
+                }
+            }
+
+            $hasIdAndName = isset($labels['ID']) && isset($labels['NAME']);
+            $hasInvoiceMarkers = isset($labels['DAYS']) || isset($labels['HRS']) || isset($labels['EARNED'])
+                || isset($labels['MGNT_FEE']) || isset($labels['GTF_NHIL'])
+                || isset($labels['SSNIT EE (0.5%)']) || isset($labels['TAKE HOME']);
+
+            if ($hasIdAndName && $hasInvoiceMarkers) {
+                return $r;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Import the new Twellium Kumasi "SBP COMPANY" Invoice Payroll sheet (columns A:AG).
+     */
+    private function uploadSbpInvoiceSheet(
+        \PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet,
+        int $headerRowIndex,
+        string $tableName,
+        string $selectedMonth
+    ) {
+        $maxColIdx = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::columnIndexFromString($sheet->getHighestColumn());
+        $colMap = [];
+        for ($c = 1; $c <= $maxColIdx; $c++) {
+            $col = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($c);
+            $val = $sheet->getCell($col . $headerRowIndex)->getValue();
+            if (!is_string($val)) {
+                continue;
+            }
+            $norm = strtoupper(trim(preg_replace('/[\s\xc2\xa0]+/u', ' ', $val)));
+            // Keep first occurrence so billing EOY (col L) is not overwritten by payroll EOY (col AC)
+            if ($norm !== '' && !isset($colMap[$norm])) {
+                $colMap[$norm] = $col;
+            }
+        }
+
+        $idCol         = $colMap['ID'] ?? 'B';
+        $nameCol       = $colMap['NAME'] ?? 'C';
+        $daysCol       = $colMap['DAYS'] ?? 'D';
+        $hrsCol        = $colMap['HRS'] ?? 'E';
+        $basicCol      = $colMap['BASIC'] ?? 'F';
+        $earnedCol     = $colMap['EARNED'] ?? 'G';
+        $allowCol      = $colMap['ALLOW'] ?? 'H';
+        $dedBillingCol = $colMap['DED'] ?? 'I';
+        $ssnitErCol    = $colMap['SSNIT'] ?? 'J';
+        $medCol        = $colMap['MED'] ?? 'K';
+        $eoyCol        = $colMap['EOY'] ?? 'L';
+        $wmcCol        = $colMap['WMC'] ?? 'M';
+        $riskCol       = $colMap['RISK_ALLOW'] ?? 'N';
+        $foodCol       = $colMap['FOOD_ALLOW'] ?? 'O';
+        $costCol       = $colMap['COST'] ?? 'P';
+        $mgtFeeCol     = $colMap['MGNT_FEE'] ?? 'Q';
+        $vatCol        = $colMap['VAT'] ?? 'R';
+        $gtfNhilCol    = $colMap['GTF_NHIL'] ?? 'S';
+        $c2cCol        = $colMap['TOTAL'] ?? 'U';
+        $ssnitEeCol    = $colMap['SSNIT EE (0.5%)'] ?? ($colMap['SSNIT EE'] ?? 'W');
+        $petraCol      = $colMap['PETRA (5%)'] ?? ($colMap['PETRA'] ?? 'X');
+        $taxableCol    = $colMap['TAXABLE INCOME'] ?? 'Y';
+        $payeCol       = $colMap['PAYE'] ?? 'Z';
+        $refundCol     = $colMap['REFUND'] ?? 'AB';
+        $eoyTaxCol     = $colMap['EOY TAX'] ?? 'AD';
+        $dedPayrollCol = $colMap['DEDUCTIONS'] ?? 'AE';
+        $totalDedCol   = $colMap['TOTAL DEDUCTIONS'] ?? 'AF';
+        $takeHomeCol   = $colMap['TAKE HOME'] ?? ($colMap['NET PAY'] ?? 'AG');
+
+        $existingStaffIds = array_flip(DB::table($tableName)->pluck('employ')->toArray());
+        $seenInFile = [];
+        $skippedDuplicates = [];
+        $validRecords = [];
+
+        $highestRow = $sheet->getHighestRow();
+        $currentDept = '';
+        $currentRole = '';
+
+        for ($r = $headerRowIndex + 1; $r <= $highestRow; $r++) {
+            $aVal = trim((string) ($sheet->getCell('A' . $r)->getValue() ?? ''));
+            $idVal = trim((string) ($sheet->getCell($idCol . $r)->getValue() ?? ''));
+            $nameVal = trim((string) ($sheet->getCell($nameCol . $r)->getValue() ?? ''));
+
+            if ($aVal === '' && $idVal === '' && $nameVal === '') {
+                continue;
+            }
+
+            $joinedText = strtoupper(trim($aVal . ' ' . $idVal . ' ' . $nameVal));
+            if (
+                str_contains($joinedText, 'SUB TOTAL') ||
+                str_contains($joinedText, 'GRAND TOTAL') ||
+                str_contains($joinedText, 'REPORT GENERATED') ||
+                str_contains($joinedText, 'RATES ARE EMPLOYEE')
+            ) {
+                continue;
+            }
+
+            $basicRaw = $this->getCellCachedValue($sheet, $basicCol, $r);
+
+            // Detect Department / Role banner rows
+            if ($idVal !== '' && $nameVal === '' && !is_numeric($basicRaw)) {
+                if (stripos($idVal, 'Department') !== false) {
+                    $currentDept = $idVal;
+                    $currentRole = '';
+                } else {
+                    $currentRole = $idVal;
+                }
+                continue;
+            }
+            if ($idVal === '' && $nameVal !== '' && !is_numeric($basicRaw)) {
+                $currentRole = $nameVal;
+                continue;
+            }
+
+            if ($idVal === '' || $nameVal === '') {
+                continue;
+            }
+
+            // Handle duplicate Staff IDs (keep first occurrence, report skipped ones)
+            if (isset($existingStaffIds[$idVal]) || isset($seenInFile[$idVal])) {
+                $reason = isset($existingStaffIds[$idVal]) ? 'already in table' : 'duplicate in file';
+                $skippedDuplicates[] = "{$idVal} (row {$r}, {$reason})";
+                continue;
+            }
+
+            $departmentLabel = $currentDept && $currentRole
+                ? "{$currentDept} - {$currentRole}"
+                : ($currentDept ?: $currentRole);
+
+            $daysVal       = (int) round($this->toNumeric($this->getCellCachedValue($sheet, $daysCol, $r)));
+            $hoursVal      = $this->parseHoursToDecimal($this->getCellCachedValue($sheet, $hrsCol, $r));
+            $basic         = $this->toNumeric($basicRaw);
+            $basicEarned   = $this->toNumeric($this->getCellCachedValue($sheet, $earnedCol, $r));
+            $allowance     = $this->toNumeric($this->getCellCachedValue($sheet, $allowCol, $r));
+            $dedBilling    = $this->toNumeric($this->getCellCachedValue($sheet, $dedBillingCol, $r));
+            $ssf           = $this->toNumeric($this->getCellCachedValue($sheet, $ssnitErCol, $r));
+            $medical       = $this->toNumeric($this->getCellCachedValue($sheet, $medCol, $r));
+            $eoy           = $this->toNumeric($this->getCellCachedValue($sheet, $eoyCol, $r));
+            $wmc           = $this->toNumeric($this->getCellCachedValue($sheet, $wmcCol, $r));
+            $riskAllow     = $this->toNumeric($this->getCellCachedValue($sheet, $riskCol, $r));
+            $foodAllow     = $this->toNumeric($this->getCellCachedValue($sheet, $foodCol, $r));
+            $staffCost     = $this->toNumeric($this->getCellCachedValue($sheet, $costCol, $r));
+            $mgtFee        = $this->toNumeric($this->getCellCachedValue($sheet, $mgtFeeCol, $r));
+            $vat           = $this->toNumeric($this->getCellCachedValue($sheet, $vatCol, $r));
+            $gtfNhil       = $this->toNumeric($this->getCellCachedValue($sheet, $gtfNhilCol, $r));
+            $c2c           = $this->toNumeric($this->getCellCachedValue($sheet, $c2cCol, $r));
+            $ssnitEe       = $this->toNumeric($this->getCellCachedValue($sheet, $ssnitEeCol, $r));
+            $petra         = $this->toNumeric($this->getCellCachedValue($sheet, $petraCol, $r));
+            $taxableIncome = $this->toNumeric($this->getCellCachedValue($sheet, $taxableCol, $r));
+            $paye          = $this->toNumeric($this->getCellCachedValue($sheet, $payeCol, $r));
+            $refund        = $this->toNumeric($this->getCellCachedValue($sheet, $refundCol, $r));
+            $eoyTax        = $this->toNumeric($this->getCellCachedValue($sheet, $eoyTaxCol, $r));
+            $dedPayroll    = $this->toNumeric($this->getCellCachedValue($sheet, $dedPayrollCol, $r));
+            $totalDed      = $this->toNumeric($this->getCellCachedValue($sheet, $totalDedCol, $r));
+            $netpay        = $this->toNumeric($this->getCellCachedValue($sheet, $takeHomeCol, $r));
+
+            $deduction = $dedPayroll > 0 ? $dedPayroll : $dedBilling;
+            $totalCashEmolument = round($basicEarned + $allowance + $riskAllow + $foodAllow, 2);
+            $totalAssessableIncome = round($totalCashEmolument - $deduction, 2);
+
+            $validRecords[] = [
+                'employ'                  => mb_substr($idVal, 0, 20),
+                'name'                    => mb_substr($nameVal, 0, 100),
+                'department'              => mb_substr($departmentLabel, 0, 100),
+                'dateemploy'              => null,
+                'expected_work_days'      => $daysVal,
+                'total_hours_worked'      => $hoursVal,
+                'basic'                   => round($basic, 2),
+                'basic_earned'            => round($basicEarned, 2),
+                'food_allowance'          => round($foodAllow, 2),
+                'night_allowance'         => 0.0,
+                'refund'                  => round($refund, 2),
+                'allowance'               => round($allowance, 2),
+                'total_cash_emolument'    => $totalCashEmolument,
+                'deduction'               => round($deduction, 2),
+                'total_assessable_income' => $totalAssessableIncome,
+                'ssnit_ee'                => round($ssnitEe, 2),
+                'petra'                   => round($petra, 2),
+                'taxable_income'          => round($taxableIncome, 2),
+                'paye'                    => round($paye, 2),
+                'ssf'                     => round($ssf, 2),
+                'welfare'                 => 0.0,
+                'medical_insurance'       => round($medical, 2),
+                'workmens_compensation'   => round($wmc, 2),
+                'risk_allowance'          => round($riskAllow, 2),
+                'end_of_year'             => round($eoy, 2),
+                'ppe'                     => 0.0,
+                'staff_cost'              => round($staffCost, 2),
+                'mgt_fee'                 => round($mgtFee, 2),
+                'gfl'                     => round($gtfNhil, 2),
+                'nhil'                    => 0.0,
+                'covid'                   => 0.0,
+                'vat'                     => round($vat, 2),
+                'c2c'                     => round($c2c, 2),
+                'total_taxation'          => round($paye + $eoyTax, 2),
+                'total_deductions'        => round($totalDed, 2),
+                'netpay'                  => round($netpay, 2),
+            ];
+            $seenInFile[$idVal] = true;
+        }
+
+        if (!empty($validRecords)) {
+            $tableCols = Schema::getColumnListing($tableName);
+            $safeRecords = !empty($tableCols)
+                ? array_map(fn($rec) => array_intersect_key($rec, array_flip($tableCols)), $validRecords)
+                : $validRecords;
+
+            foreach (array_chunk($safeRecords, 200) as $chunk) {
+                DB::table($tableName)->insert($chunk);
+            }
+            Log::info("Upload (SBP COMPANY format): Inserted " . count($validRecords) . " records into {$tableName}");
+        }
+
+        $message = 'Successfully uploaded ' . count($validRecords) . ' record(s) (SBP COMPANY invoice format).';
+        if (!empty($skippedDuplicates)) {
+            $preview = implode(', ', array_slice($skippedDuplicates, 0, 5));
+            $more = count($skippedDuplicates) > 5 ? ' and ' . (count($skippedDuplicates) - 5) . ' more' : '';
+            $message .= ' Skipped ' . count($skippedDuplicates) . " duplicate ID(s): {$preview}{$more}.";
+        }
+
+        return redirect()->route('twelliumpay.index', ['month' => $selectedMonth])
+            ->with('success', $message);
+    }
+
+    /**
+     * Read a cell value preferring Excel's cached calculated result for formulas.
+     */
+    private function getCellCachedValue(\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet $sheet, string $col, int $row): mixed
+    {
+        $cell = $sheet->getCell($col . $row);
+        if ($cell->isFormula()) {
+            $cached = $cell->getOldCalculatedValue();
+            if ($cached !== null) {
+                return $cached;
+            }
+            try {
+                return $cell->getCalculatedValue();
+            } catch (\Throwable $e) {
+                return 0.0;
+            }
+        }
+        return $cell->getValue();
+    }
+
+    /**
+     * Convert HH:MM duration strings (e.g. "128:00", "69:32") or numeric hours into decimal hours.
+     */
+    private function parseHoursToDecimal(mixed $val): float
+    {
+        if ($val === null || $val === '') {
+            return 0.0;
+        }
+        if (is_numeric($val)) {
+            return round((float) $val, 2);
+        }
+        $str = trim((string) $val);
+        if (preg_match('/^(\d+):(\d{1,2})(?::(\d{1,2}))?$/', $str, $m)) {
+            $h = (int) $m[1];
+            $min = (int) $m[2];
+            $sec = isset($m[3]) ? (int) $m[3] : 0;
+            return round($h + ($min / 60) + ($sec / 3600), 2);
+        }
+        return round($this->toNumeric($str), 2);
+    }
+
+    private function toNumeric(mixed $val): float
+    {
+        if (is_numeric($val)) {
+            return (float) $val;
+        }
+        if ($val === null || $val === '') {
+            return 0.0;
+        }
+        $cleaned = str_replace([',', 'GHS', 'GH¢', ' '], '', trim((string) $val));
+        return is_numeric($cleaned) ? (float) $cleaned : 0.0;
     }
 }

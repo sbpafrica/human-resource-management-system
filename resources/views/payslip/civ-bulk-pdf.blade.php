@@ -6,14 +6,14 @@
     <style>
         @page {
             size: a4 portrait;
-            margin: 6mm 8mm 6mm 8mm;
+            margin: 12mm 12mm 12mm 12mm;
         }
         * {
             box-sizing: border-box;
         }
         body {
             font-family: Arial, sans-serif;
-            font-size: 8.5px;
+            font-size: 10.5px;
             color: #000;
             margin: 0;
             padding: 0;
@@ -34,22 +34,22 @@
         }
         table.payslip-table td, table.payslip-table th {
             border: 1px solid #777;
-            padding: 2.2px 5px;
-            font-size: 8.5px;
-            line-height: 1.15;
+            padding: 5.5px 8px;
+            font-size: 10.5px;
+            line-height: 1.3;
         }
         .header-title {
             background-color: #fff;
             color: #000;
             font-weight: 900;
-            font-size: 11px;
+            font-size: 14px;
             text-align: center;
         }
         .bold  { font-weight: bold; }
         .bold2 { font-weight: bold; background-color: #f9fafb; }
         .bold3 { font-weight: bold; background-color: #e5e7eb; text-align: center; }
-        .bold4 { background-color: #e5e7eb; height: 3px; }
-        .logo  { width: 75px; height: 26px; }
+        .bold4 { background-color: #e5e7eb; height: 4px; }
+        .logo  { width: 120px; height: auto; }
         .cut-guide {
             border-bottom: 1px dashed #888;
             margin: 5px 0 5px 0;

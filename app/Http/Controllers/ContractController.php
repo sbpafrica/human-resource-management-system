@@ -29,12 +29,29 @@ class ContractController extends Controller
             return true;
         }
 
-        return $user->clients()->where('is_active', 1)->get()->contains(function ($assigned) use ($client) {
+        $targetNorm = strtolower(preg_replace('/[^a-z0-9]/i', '', (string) $client));
+
+        return $user->clients()->where('is_active', 1)->get()->contains(function ($assigned) use ($client, $targetNorm) {
             $labels = collect([$assigned->client_name, $assigned->short_name, $assigned->client_dbname, $assigned->slug])->filter();
+
             if ($labels->contains(fn ($label) => $this->isBfaClientLabel((string) $label) && $this->isBfaClientLabel($client))) {
                 return true;
             }
-            return $labels->contains(fn ($label) => strcasecmp((string) $label, trim((string) $client)) === 0);
+            if ($labels->contains(fn ($label) => $this->isMelcomClientLabel((string) $label) && $this->isMelcomClientLabel($client))) {
+                return true;
+            }
+            if ($labels->contains(fn ($label) => ContractSignature::isOlam((string) $label) && ContractSignature::isOlam($client))) {
+                return true;
+            }
+
+            return $labels->contains(function ($label) use ($client, $targetNorm) {
+                $labelStr = trim((string) $label);
+                if (strcasecmp($labelStr, trim((string) $client)) === 0) {
+                    return true;
+                }
+                $labelNorm = strtolower(preg_replace('/[^a-z0-9]/i', '', $labelStr));
+                return $labelNorm !== '' && $targetNorm !== '' && $labelNorm === $targetNorm;
+            });
         });
     }
 
@@ -44,9 +61,15 @@ class ContractController extends Controller
         return str_contains($normalized, 'transsionbfa') || str_contains($normalized, 'transburkina') || $normalized === 'tbfa';
     }
 
+    private function isMelcomClientLabel(?string $label): bool
+    {
+        $normalized = strtolower(preg_replace('/[^a-z0-9]/i', '', (string) $label));
+        return str_contains($normalized, 'melcom');
+    }
+
     private function assertClientAccess($user, ?string $client): void
     {
-        abort_unless($this->canAccessClient($user, $client), 403);
+        abort_unless($this->canAccessClient($user, $client), 403, 'You do not have permission to access contracts for this client.');
     }
 
     public function index(Request $request)

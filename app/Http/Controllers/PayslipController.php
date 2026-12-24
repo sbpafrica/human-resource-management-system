@@ -2453,10 +2453,15 @@ class PayslipController extends Controller
                     }
 
                     $bulkView = $this->resolveBulkPayslipView($client);
+                    $payslipsPerPage = in_array($bulkView, [
+                        'payslip.civ-bulk-pdf',
+                        'payslip.togo-bulk-pdf',
+                        'payslip.transburkina-bulk-pdf',
+                    ], true) ? 1 : 3;
 
-                    // For up to 90 employees (30 pages): generate a single 3-per-page bulk PDF directly
+                    // For up to 90 employees: generate a single bulk PDF directly
                     if (count($preparedData) <= 90) {
-                        $chunks = array_chunk($preparedData, 3);
+                        $chunks = array_chunk($preparedData, $payslipsPerPage);
                         $pdf = Pdf::loadView($bulkView, [
                             'chunks'         => $chunks,
                             'formattedMonth' => $formattedMonth,
@@ -2475,7 +2480,7 @@ class PayslipController extends Controller
                         return $pdf->download($filename);
                     }
 
-                    // For large employee sets (> 90 employees): batch into safe-sized 3-per-page PDFs
+                    // For large employee sets (> 90 employees): batch into safe-sized PDFs
                     // and package into a ZIP to guarantee memory safety (< 90MB peak RAM) and 0 timeout crashes on cPanel
                     $tempDir = storage_path('app/tmp/bulk_pdf_' . uniqid());
                     if (!is_dir($tempDir)) {
@@ -2495,7 +2500,7 @@ class PayslipController extends Controller
                         foreach ($bulkBatches as $batchItems) {
                             $startIdx    = ($batchNum - 1) * 60 + 1;
                             $endIdx      = $startIdx + count($batchItems) - 1;
-                            $batchChunks = array_chunk($batchItems, 3);
+                            $batchChunks = array_chunk($batchItems, $payslipsPerPage);
 
                             $pdf = Pdf::loadView($bulkView, [
                                 'chunks'         => $batchChunks,

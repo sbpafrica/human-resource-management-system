@@ -409,6 +409,9 @@ const handleExport = async () => {
  if (file) setData("file", file);
  }}
  />
+ <p className="text-xs text-muted-foreground">
+ Supports the Twellium Kumasi &ldquo;SBP COMPANY&rdquo; invoice payroll workbook (Row 6 headers: ID, NAME, DAYS, HRS, ..., TAKE HOME) and the standard flat template.
+ </p>
  {errors.file && <p className="text-red-500 text-sm">{errors.file}</p>}
  </div>
  </div>
