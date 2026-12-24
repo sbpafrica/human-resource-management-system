@@ -381,7 +381,7 @@ class PayrollColumnController extends Controller
     }
 
     /**
-     * Helper to find columns of a client's latest/base table.
+     * Helper to find columns of a client's latest/widest actual monthly payroll table.
      */
     private function getClientTableColumns(string $clientDb): array
     {
@@ -400,7 +400,7 @@ class PayrollColumnController extends Controller
         }
         $whereLikes = implode(' OR ', $likeClauses);
 
-        // Find candidate tables
+        // Find candidate payroll tables (excluding helper/audit/contract/bank/ssnit/petra/stat/etc. tables)
         $tables = DB::select("
             SELECT TABLE_NAME
             FROM INFORMATION_SCHEMA.TABLES
@@ -408,22 +408,61 @@ class PayrollColumnController extends Controller
               AND ({$whereLikes})
               AND TABLE_NAME NOT LIKE '%_sign'
               AND TABLE_NAME NOT LIKE '%_contracts%'
+              AND TABLE_NAME NOT LIKE '%contract%'
               AND TABLE_NAME NOT LIKE '%attendance%'
               AND TABLE_NAME NOT LIKE '%sms%'
               AND TABLE_NAME NOT LIKE '%data'
               AND TABLE_NAME NOT LIKE '%con'
+              AND TABLE_NAME NOT LIKE '%audit%'
+              AND TABLE_NAME NOT LIKE '%bank%'
+              AND TABLE_NAME NOT LIKE '%ssnit%'
+              AND TABLE_NAME NOT LIKE '%petra%'
+              AND TABLE_NAME NOT LIKE '%stat%'
+              AND TABLE_NAME NOT LIKE '%pin%'
+              AND TABLE_NAME NOT LIKE '%national%'
+              AND TABLE_NAME NOT LIKE '%overtime%'
+              AND TABLE_NAME NOT LIKE '%renew%'
+              AND TABLE_NAME NOT LIKE '%template%'
+              AND TABLE_NAME NOT LIKE '%archive%'
+              AND TABLE_NAME NOT LIKE '%exit%'
+              AND TABLE_NAME NOT LIKE '%history%'
+              AND TABLE_NAME NOT LIKE '%log%'
             ORDER BY TABLE_NAME DESC
-            LIMIT 10
+            LIMIT 50
         ", $bindings);
 
+        // Pick the widest candidate table so small lookup/helper tables never shadow real monthly payroll tables
+        $bestCols = [];
         foreach ($tables as $t) {
             $tableName = $t->TABLE_NAME;
-            if (Schema::hasTable($tableName)) {
-                $cols = Schema::getColumnListing($tableName);
-                if (!empty($cols)) {
-                    return $cols;
-                }
+            if (!Schema::hasTable($tableName)) {
+                continue;
             }
+            $cols = Schema::getColumnListing($tableName);
+            if (count($cols) > count($bestCols)) {
+                $bestCols = $cols;
+            }
+        }
+
+        // Merge built-in Excel template columns first (preserves exact template order)
+        // with any extra columns found on the client's physical monthly payroll table
+        $staticCols = ($prefix !== 'all')
+            ? PayrollColumn::getStaticTemplateColumnsForClient($prefix)
+            : [];
+
+        $merged = [];
+        $seen = [];
+        foreach (array_merge($staticCols, $bestCols) as $col) {
+            $key = strtolower(trim((string) $col));
+            if ($key === '' || isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $merged[] = $col;
+        }
+
+        if (!empty($merged)) {
+            return $merged;
         }
 
         return ['staff_id', 'name', 'position', 'department', 'basic', 'gross', 'net_pay'];

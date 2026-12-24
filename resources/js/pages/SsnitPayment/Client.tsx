@@ -138,8 +138,8 @@ export default function SsnitClient({
           r.othername || '',
           r.ssnit_number,
           r.gh_card_number,
-          r.basic,
-          r.ssnit_amount,
+          r.basic != null && r.basic !== '' ? Number(Number(r.basic).toFixed(2)) : 0,
+          r.ssnit_amount != null && r.ssnit_amount !== '' ? Number(Number(r.ssnit_amount).toFixed(2)) : 0,
         ]);
 
         const wb = XLSX.utils.book_new();
@@ -150,6 +150,16 @@ export default function SsnitClient({
         for (let C = range.s.c; C <= range.e.c; ++C) {
           const addr = XLSX.utils.encode_cell({ r: 0, c: C });
           if (ws[addr]) ws[addr].s = { font: { bold: true }, alignment: { horizontal: "left" } };
+        }
+        // Ensure Basic Salary (H) and SSNIT 13.5% (I) are real Excel numbers so formulas work
+        for (let R = 1; R <= range.e.r; ++R) {
+          for (const C of [7, 8]) {
+            const addr = XLSX.utils.encode_cell({ r: R, c: C });
+            if (ws[addr] && typeof ws[addr].v === 'number') {
+              ws[addr].t = 'n';
+              ws[addr].z = '#,##0.00';
+            }
+          }
         }
 
         XLSX.utils.book_append_sheet(wb, ws, "SSNIT");

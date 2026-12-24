@@ -251,7 +251,7 @@ export default function SalaryPaymentIndex({
           r.account ?? 'N/A',
           r.code ?? 'N/A',
           r.branch ?? 'N/A',
-          r.netpay != null ? Number(r.netpay).toFixed(2) : '0.00',
+          r.netpay != null && r.netpay !== '' ? Number(Number(r.netpay).toFixed(2)) : 0,
         ]);
 
         const wb = XLSX.utils.book_new();
@@ -262,6 +262,14 @@ export default function SalaryPaymentIndex({
           const addr = XLSX.utils.encode_cell({ r: 0, c: C });
           if (!ws[addr]) continue;
           ws[addr].s = { font: { bold: true }, alignment: { horizontal: 'left' } };
+        }
+        // Ensure Net Pay (column H) is stored and formatted as a real Excel number so formulas work
+        for (let R = 1; R <= range.e.r; ++R) {
+          const addr = XLSX.utils.encode_cell({ r: R, c: 7 });
+          if (ws[addr] && typeof ws[addr].v === 'number') {
+            ws[addr].t = 'n';
+            ws[addr].z = '#,##0.00';
+          }
         }
 
         ws['!cols'] = headers.map(() => ({ wch: 20 }));
