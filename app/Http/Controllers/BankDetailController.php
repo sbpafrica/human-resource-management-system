@@ -567,7 +567,7 @@ class BankDetailController extends Controller
                 ->unique()
                 ->toArray();
 
-            $knownBankAliases = ['CBG', 'GCB', 'GT', 'GTB', 'FAB', 'STANBIC', 'ACCESS', 'CAL', 'FIDELITY', 'ABSA', 'ECOBANK', 'UBA', 'ZENITH', 'PRUDENTIAL', 'FBN', 'NLA', 'BOA', 'BSIC', 'ADB', 'SG-SSB', 'SGB', 'FIRST ATLANTIC'];
+            $knownBankAliases = ['CBG', 'GCB', 'GT', 'GTB', 'FAB', 'STANBIC', 'ACCESS', 'CAL', 'FIDELITY', 'ABSA', 'ECOBANK', 'UBA', 'ZENITH', 'PRUDENTIAL', 'FBN', 'FNB', 'UMB', 'NLA', 'BOA', 'BSIC', 'ADB', 'SG-SSB', 'SGB', 'FIRST ATLANTIC'];
             $allValidBankNames = array_unique(array_merge($validBankNamesFromDb, $knownBankAliases));
 
             $existingEmployIds = BankDetail::pluck('employid')->toArray();
@@ -680,12 +680,6 @@ class BankDetailController extends Controller
                 }
 
                 $validator = Validator::make($data, $rules);
-
-                // Allow any shop name if it's a MELCOM branch
-                $validator->sometimes('shop', Rule::in($clients), function ($input) {
-                    $shop = trim($input->shop ?? '');
-                    return $shop !== '' && !str_starts_with(strtoupper($shop), 'MELCOM');
-                });
 
                 if ($validator->fails()) {
                     $errors = array_merge($errors, array_map(fn($e) => "Row $rowNumber: $e", $validator->errors()->all()));
