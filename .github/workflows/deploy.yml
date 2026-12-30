@@ -66,6 +66,7 @@ jobs:
     name: Deploy via SSH to Production
     needs: build
     runs-on: ubuntu-latest
+    environment: production
 
     steps:
       - name: Download Build Artifact
