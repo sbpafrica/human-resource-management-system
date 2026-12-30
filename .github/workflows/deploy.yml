@@ -19,8 +19,8 @@ jobs:
       - name: Setup PHP Environment
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.2'
-          extensions: mbstring, pdo_mysql, gd, bcmath, xml, zip, json
+          php-version: '8.3'
+          extensions: mbstring, pdo_mysql, gd, bcmath, xml, zip, json, intl, exif, fileinfo
           coverage: none
 
       - name: Install Composer Dependencies
@@ -43,6 +43,12 @@ jobs:
           tar --exclude='./.git' \
               --exclude='./node_modules' \
               --exclude='./.env' \
+              --exclude='./.env.*' \
+              --exclude='./public/storage' \
+              --exclude='./public/images/signatures' \
+              --exclude='./public/images/melcomcon' \
+              --exclude='./public/images/olamfoodcon' \
+              --exclude='./storage/app/*' \
               --exclude='./storage/logs/*' \
               --exclude='./storage/framework/cache/data/*' \
               --exclude='./storage/framework/sessions/*' \
@@ -76,7 +82,7 @@ jobs:
           password: ${{ secrets.SSH_PASSWORD }}
           port: ${{ secrets.SSH_PORT || 22 }}
           source: "deploy.tar.gz"
-          target: ${{ secrets.TARGET_DIR || '/home/sbpafrica/jobportal.sbpafrica.group' }}
+          target: ${{ secrets.TARGET_DIR || '/var/www/hrs.sbpafrica.group' }}
 
       - name: Execute Server Commands via SSH
         uses: appleboy/ssh-action@v1.0.3
@@ -86,18 +92,20 @@ jobs:
           password: ${{ secrets.SSH_PASSWORD }}
           port: ${{ secrets.SSH_PORT || 22 }}
           script: |
-            cd ${{ secrets.TARGET_DIR || '/home/sbpafrica/jobportal.sbpafrica.group' }}
-            
+            set -e
+            cd ${{ secrets.TARGET_DIR || '/var/www/hrs.sbpafrica.group' }}
+
             # Extract new files over release directory
             tar -xzf deploy.tar.gz
             rm -f deploy.tar.gz
-            
+
             # Ensure proper permissions for storage & cache
             chmod -R 775 storage bootstrap/cache
-            
-            # Run Laravel production optimization & migration commands
-            php artisan migrate --force
-            php artisan config:cache
-            php artisan route:cache
-            php artisan view:cache
-            php artisan storage:link || true
+
+            # Run Laravel production optimization, migrations, and restart workers on PHP 8.3
+            php8.3 artisan migrate --force
+            php8.3 artisan config:cache
+            php8.3 artisan route:cache
+            php8.3 artisan view:cache
+            php8.3 artisan storage:link || true
+            php8.3 artisan queue:restart
